@@ -76,6 +76,11 @@ app:
     headless: ${ACTS29_HEADLESS:true}
     browser-channel: ${ACTS29_BROWSER_CHANNEL:}
     timeout: ${ACTS29_TIMEOUT:60s}
+    schedule:
+      # 매주 일요일 21시(Asia/Seoul) 출석 동기화. ACTS29_SCHEDULE_ENABLED=false로 끌 수 있다.
+      enabled: ${ACTS29_SCHEDULE_ENABLED:true}
+      cron: ${ACTS29_SCHEDULE_CRON:0 0 21 * * SUN}
+    notify-webhook-url: ${ACTS29_NOTIFY_WEBHOOK_URL:${DISCORD_WEBHOOK_URL:}}
 
 coolsms:
   api:

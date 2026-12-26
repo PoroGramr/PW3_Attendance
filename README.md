@@ -279,6 +279,14 @@ API 경로와 `confirmDate`는 `yyyy-MM-dd` 형식을 사용합니다. ACTS29 �
 
 저장 요청은 ACTS29 화면의 `수정` 버튼과 동일하게 조회한 전체 명단(`list`)과 각 행의 결석사유(`sau_arr`)를 같은 순서로 보냅니다. `sau_arr`는 조회 시점 기준으로 출석 학생은 공백(` `), 결석 학생은 기존 사유(공백이면 `사유를 알지 못하는 결석`)입니다. ACTS29의 일괄 저장이 HTTP 500으로 실패하면, 기본 부분 반영에서는 재조회 후 미반영 학생만 개별 재시도합니다. 저장 실패 학생은 `matchIssues`에 표시하며 결과는 `PARTIALLY_SYNCED`입니다. `changedCount`는 실제 반영에 성공한 변경 건수이고 `remotePresentAfter`는 재조회한 실제 출석 수입니다. 프론트는 `PARTIALLY_SYNCED`일 때 저장 실패 내역도 표시해야 합니다. `allowPartial: false`이면 저장 오류를 그대로 반환합니다. ACTS29는 HTTP 500 응답 전에도 일부 학생을 저장할 수 있으므로 오류 응답이 전체 미반영을 의미하지는 않습니다.
 
+정기 동기화: 서버는 매주 일요일 21:00(Asia/Seoul)에 그날 출석을 실제 반영(`dryRun: false`, `allowPartial: true`, 전체 반)하고, 결과를 Discord 웹훅으로 알립니다. 알림에는 결과, Acts29 출석 수 변화, 반영 학생, 로컬 지각 전환 학생, 매칭 이슈가 포함되며, 실패 시 오류 코드와 메시지를 보냅니다.
+
+| 환경 변수 | 기본값 | 설명 |
+|---|---|---|
+| `ACTS29_SCHEDULE_ENABLED` | `true` | `false`면 정기 동기화를 끕니다. 운영 DB로 로컬 서버를 띄울 때는 `false`로 두세요. |
+| `ACTS29_SCHEDULE_CRON` | `0 0 21 * * SUN` | 실행 시각(Spring cron, Asia/Seoul) |
+| `ACTS29_NOTIFY_WEBHOOK_URL` | `DISCORD_WEBHOOK_URL` | 결과 알림을 보낼 Discord 웹훅 |
+
 필수 환경 변수:
 
 ```bash
