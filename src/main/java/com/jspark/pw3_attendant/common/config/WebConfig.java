@@ -15,7 +15,9 @@ public class WebConfig implements WebMvcConfigurer {
                 "https://pw-3-attendance-fe.vercel.app",
                 "https://api.pw3hub.xyz",
                 "https://pw3-attendance-fe-9qf1.vercel.app",
-                "https://www.pw3hub.xyz"
+                "https://www.pw3hub.xyz",
+                "https://churchmate.xyz",
+                "https://www.churchmate.xyz"
             )
             .allowedMethods("*");
     }
