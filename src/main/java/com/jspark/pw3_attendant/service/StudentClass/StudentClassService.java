@@ -13,6 +13,8 @@ import com.jspark.pw3_attendant.repository.ClassRoom.ClassRoomRepository;
 import com.jspark.pw3_attendant.repository.Student.StudentRepository;
 import com.jspark.pw3_attendant.repository.StudentClass.StudentClassRepository;
 import com.jspark.pw3_attendant.repository.TeacherClass.TeacherClassRepository;
+import com.jspark.pw3_attendant.service.Attendance.AttendanceHistory;
+import com.jspark.pw3_attendant.service.Attendance.AttendanceHistoryLoader;
 import com.jspark.pw3_attendant.service.ClassRoom.dto.ClassRoomTeacherResponse;
 import com.jspark.pw3_attendant.service.Student.StudentService;
 import com.jspark.pw3_attendant.service.Student.dto.StudentResponse;
@@ -44,6 +46,7 @@ public class StudentClassService {
     private final TeacherClassRepository teacherClassRepository;
     private final StudentService studentService;
     private final AttendanceRepository attendanceRepository;
+    private final AttendanceHistoryLoader attendanceHistoryLoader;
 
     @Transactional
     public StudentClass save(StudentClassRequest request) {
@@ -113,6 +116,8 @@ public class StudentClassService {
         Set<Long> rosterIds = filterRoster(studentClasses, date).stream()
             .map(StudentClass::getId)
             .collect(Collectors.toSet());
+        LocalDate baseDate = date != null ? date : LocalDate.now();
+        AttendanceHistory history = attendanceHistoryLoader.loadUntil(baseDate);
 
         // 3) N+1 해결을 위해 선생님 정보 한번에 로드
         List<ClassRoom> classRooms = byRoom.keySet().stream().toList();
@@ -131,7 +136,7 @@ public class StudentClassService {
                 ClassRoom room = entry.getKey();
                 List<StudentClassSummaryResponse> students = entry.getValue().stream()
                     .filter(sc -> rosterIds.contains(sc.getId()))
-                    .map(StudentClassSummaryResponse::from)
+                    .map(sc -> StudentClassSummaryResponse.from(sc, history, baseDate))
                     .collect(Collectors.toList());
 
                 // Find teacher for the classroom and year

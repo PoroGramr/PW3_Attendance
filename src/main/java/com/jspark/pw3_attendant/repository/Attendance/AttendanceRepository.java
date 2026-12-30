@@ -14,6 +14,12 @@ import org.springframework.data.repository.query.Param;
 
 public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
 
+        @Query("SELECT new com.jspark.pw3_attendant.repository.Attendance.AttendanceRecord("
+                        + "sc.student.id, a.date, a.status) FROM Attendance a JOIN a.studentClass sc "
+                        + "WHERE a.date <= :until AND a.status <> "
+                        + "com.jspark.pw3_attendant.domain.Attendance.Attendance.AttendanceStatus.UNCHECKED")
+        List<AttendanceRecord> findRecordsUntil(@Param("until") LocalDate until);
+
         // 특정 학생-반 매핑(studentClassId)로 모든 출석 기록 조회
         List<Attendance> findAllByStudentClassId(Long studentClassId);
 

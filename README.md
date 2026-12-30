@@ -239,6 +239,7 @@ http://localhost:8080/swagger-ui/index.html
 |--------|----------|-------------|
 | `GET` | `/api/attendances/summary-by-date` | 일별 출석 현황 요약 |
 | `GET` | `/api/attendances/report-by-date` | 일별 출석 리포트 텍스트 |
+| `GET` | `/api/attendances/summary/daily?date=` | 하루 출석 통계 (학생/교사, 장기 미출석 제외) |
 | `GET` | `/api/attendances/summary/sundays` | 일요일별 전체 출석 요약 |
 | `GET` | `/api/attendances/summary/grades/sundays` | 학년별 최근 1달 일요일 출석 요약 |
 | `PUT` | `/api/attendances/{studentClassId}/{date}` | 출석 데이터 생성/수정 |

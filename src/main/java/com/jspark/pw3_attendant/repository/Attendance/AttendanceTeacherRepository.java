@@ -7,6 +7,8 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.stereotype.Repository;
 
 @Repository
@@ -19,6 +21,16 @@ public interface AttendanceTeacherRepository extends JpaRepository<AttendanceTea
     boolean existsByTeacherAndDate(Teacher teacher, LocalDate date);
 
     List<AttendanceTeacher> findByDate(LocalDate date);
+
+    // 삭제된 교사의 기록이 있어도 조회되도록 교사 엔티티를 읽지 않는다
+    @Query("SELECT a.teacher.id AS teacherId, a.status AS status FROM AttendanceTeacher a WHERE a.date = :date")
+    List<TeacherStatus> findStatusesByDate(@Param("date") LocalDate date);
+
+    interface TeacherStatus {
+        Long getTeacherId();
+
+        AttendanceStatus getStatus();
+    }
 
     long countByDateAndStatusIn(LocalDate date, List<AttendanceStatus> statuses);
 

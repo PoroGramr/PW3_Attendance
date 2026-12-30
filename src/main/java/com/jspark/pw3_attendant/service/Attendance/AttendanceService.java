@@ -14,7 +14,6 @@ import com.jspark.pw3_attendant.domain.student_qr.StudentQr;
 import com.jspark.pw3_attendant.repository.Attendance.AttendanceRepository;
 import com.jspark.pw3_attendant.repository.Attendance.AttendanceTeacherRepository;
 import com.jspark.pw3_attendant.repository.ClassRoom.ClassRoomRepository;
-import com.jspark.pw3_attendant.repository.Student.StudentRepository;
 import com.jspark.pw3_attendant.repository.StudentClass.StudentClassRepository;
 import com.jspark.pw3_attendant.repository.Teacher.TeacherRepository;
 import com.jspark.pw3_attendant.repository.TeacherClass.TeacherClassRepository;
@@ -38,13 +37,13 @@ public class AttendanceService {
 
         private final AttendanceRepository attendanceRepository;
         private final StudentClassRepository studentClassRepository;
-        private final StudentRepository studentRepository;
         private final TeacherClassRepository teacherClassRepository;
         private final StudentQrRepository studentQrRepository;
         private final ClassRoomRepository classRoomRepository;
         private final TeacherRepository teacherRepository;
         private final AttendanceTeacherRepository attendanceTeacherRepository;
         private final SimpMessagingTemplate messagingTemplate;
+        private final AttendanceHistoryLoader attendanceHistoryLoader;
 
         public String getDailyAttendanceReport(LocalDate date) {
                 // 1. 총 출석 학생 수 계산
@@ -351,15 +350,16 @@ public class AttendanceService {
 
         public List<SundayAttendanceSummaryResponse> getSundayAttendanceSummary() {
                 List<LocalDate> sundays = attendanceRepository.findDistinctSundays();
+                AttendanceHistory history = attendanceHistoryLoader.loadUntil(LocalDate.now());
+                Map<Integer, List<StudentClass>> studentClassesByYear = loadStudentClassesByYear(sundays);
 
                 return sundays.stream()
                                 .map(sunday -> {
-                                        long attendedCount = attendanceRepository.countByDateAndStatus(sunday,
-                                                        AttendanceStatus.ATTEND);
-                                        attendedCount += attendanceRepository.countByDateAndStatus(sunday,
-                                                        AttendanceStatus.LATE);
+                                        List<StudentClass> studentClasses = studentClassesByYear.get(sunday.getYear());
+                                        long attendedCount = history.countPresent(sunday);
                                         return new SundayAttendanceSummaryResponse(sunday, attendedCount,
-                                                        studentRepository.countRosterOn(sunday));
+                                                        attendedCount + history.missing(studentClasses, sunday).count(),
+                                                        history.countLongTermAbsent(studentClasses, sunday));
                                 })
                                 .collect(Collectors.toList());
         }
@@ -367,21 +367,22 @@ public class AttendanceService {
         public List<ClassSundayAttendanceResponse> getSundayAttendanceSummaryForClass(Long classRoomId) {
                 // 1. Get all Sundays from attendance data
                 List<LocalDate> sundays = attendanceRepository.findDistinctSundays();
+                AttendanceHistory history = attendanceHistoryLoader.loadUntil(LocalDate.now());
+                Map<Integer, List<StudentClass>> studentClassesByYear = new HashMap<>();
+                for (LocalDate sunday : sundays) {
+                        studentClassesByYear.computeIfAbsent(sunday.getYear(), year -> studentClassRepository
+                                        .findAllByClassRoom_IdAndSchoolYear(classRoomId, year));
+                }
 
                 return sundays.stream()
                                 .map(sunday -> {
-                                        // 2. For each Sunday, calculate schoolYear
-                                        int schoolYear = sunday.getYear();
-
-                                        // 3. Get total students in the class for that school year
-                                        long totalCount = studentClassRepository
-                                                        .countRosterByClassRoom(classRoomId, schoolYear, sunday);
-
-                                        // 4. Get attended students
+                                        List<StudentClass> studentClasses = studentClassesByYear.get(sunday.getYear());
                                         long attendedCount = attendanceRepository
                                                         .countByClassRoomIdAndDateAndStatusIn(classRoomId, sunday);
 
-                                        return new ClassSundayAttendanceResponse(sunday, attendedCount, totalCount);
+                                        return new ClassSundayAttendanceResponse(sunday, attendedCount,
+                                                        attendedCount + history.missing(studentClasses, sunday).count(),
+                                                        history.countLongTermAbsent(studentClasses, sunday));
                                 })
                                 .collect(Collectors.toList());
         }
@@ -490,15 +491,14 @@ public class AttendanceService {
                                                                 stat.getSchoolYear()),
                                                 AttendanceRepository.GradeAttendanceProjection::getAttendedCount));
 
-                // 4. 일요일별 명단 기준 학생 수 조회 (1~2월도 현재 연도 학년도로 처리)
-                Map<String, Long> studentCountMap = new HashMap<>();
-                for (LocalDate sunday : recentSundays) {
-                        studentClassRepository.findGradeStudentCountsOn(sunday.getYear(), sunday)
-                                        .forEach(count -> studentCountMap.put(
-                                                        String.format("%s_%d_%s", count.getSchoolType(),
-                                                                        count.getGrade(), sunday),
-                                                        count.getTotalCount()));
-                }
+                // 4. 학년별 학생 (1~2월도 현재 연도 학년도로 처리)
+                AttendanceHistory history = attendanceHistoryLoader.loadUntil(today);
+                Map<String, List<StudentClass>> studentClassesByGrade = loadStudentClassesByYear(recentSundays).values()
+                                .stream()
+                                .flatMap(List::stream)
+                                .collect(Collectors.groupingBy(sc -> String.format("%s_%d_%d",
+                                                sc.getClassRoom().getSchoolType(), sc.getClassRoom().getGrade(),
+                                                sc.getSchoolYear())));
 
                 // 6. 모든 학년 조합 생성 (중1, 중2, 중3, 고1, 고2, 고3)
                 List<GradeInfo> allGrades = Arrays.asList(
@@ -520,14 +520,18 @@ public class AttendanceService {
                                                                 String attendanceKey = String.format("%s_%d_%s_%d",
                                                                                 gradeInfo.schoolType, gradeInfo.grade,
                                                                                 sunday, schoolYear);
-                                                                String studentCountKey = String.format("%s_%d_%s",
-                                                                                gradeInfo.schoolType, gradeInfo.grade,
-                                                                                sunday);
+                                                                List<StudentClass> studentClasses = studentClassesByGrade
+                                                                                .getOrDefault(String.format("%s_%d_%d",
+                                                                                                gradeInfo.schoolType,
+                                                                                                gradeInfo.grade,
+                                                                                                schoolYear),
+                                                                                                List.of());
 
                                                                 long attendedCount = attendanceMap
                                                                                 .getOrDefault(attendanceKey, 0L);
-                                                                long totalCount = studentCountMap
-                                                                                .getOrDefault(studentCountKey, 0L);
+                                                                long totalCount = attendedCount + history
+                                                                                .missing(studentClasses, sunday)
+                                                                                .count();
 
                                                                 double attendanceRate = totalCount > 0
                                                                                 ? Math.round((double) attendedCount
@@ -536,7 +540,10 @@ public class AttendanceService {
                                                                                 : 0.0;
 
                                                                 return new SundayStatDto(sunday, attendedCount,
-                                                                                totalCount, attendanceRate);
+                                                                                totalCount, attendanceRate,
+                                                                                history.countLongTermAbsent(
+                                                                                                studentClasses,
+                                                                                                sunday));
                                                         })
                                                         .collect(Collectors.toList());
 
@@ -551,6 +558,48 @@ public class AttendanceService {
                                                         sundayStats);
                                 })
                                 .collect(Collectors.toList());
+        }
+
+        private Map<Integer, List<StudentClass>> loadStudentClassesByYear(Collection<LocalDate> dates) {
+                return dates.stream()
+                                .map(LocalDate::getYear)
+                                .distinct()
+                                .collect(Collectors.toMap(year -> year, studentClassRepository::findAllBySchoolYear));
+        }
+
+        /** 대시보드용 하루 통계. 학년도는 날짜의 연도로 정한다. */
+        public DailyAttendanceStatsResponse getDailyAttendanceStats(LocalDate date) {
+                int schoolYear = date.getYear();
+                List<StudentClass> studentClasses = studentClassRepository.findAllBySchoolYear(schoolYear);
+                AttendanceHistory history = attendanceHistoryLoader.loadUntil(date);
+                List<AttendanceStatus> missing = history.missing(studentClasses, date)
+                                .map(sc -> Optional.ofNullable(history.statusOn(sc.getStudent().getId(), date))
+                                                .orElse(AttendanceStatus.UNCHECKED))
+                                .toList();
+                DailyAttendanceStatsResponse.Counts students = DailyAttendanceStatsResponse.Counts.of(
+                                history.countStatus(date, AttendanceStatus.ATTEND),
+                                history.countStatus(date, AttendanceStatus.LATE),
+                                Collections.frequency(missing, AttendanceStatus.ABSENT),
+                                Collections.frequency(missing, AttendanceStatus.OTHER),
+                                Collections.frequency(missing, AttendanceStatus.UNCHECKED),
+                                history.countLongTermAbsent(studentClasses, date));
+
+                Map<Long, AttendanceTeacher.AttendanceStatus> teacherStatusById = attendanceTeacherRepository
+                                .findStatusesByDate(date).stream()
+                                .collect(Collectors.toMap(AttendanceTeacherRepository.TeacherStatus::getTeacherId,
+                                                AttendanceTeacherRepository.TeacherStatus::getStatus));
+                List<Optional<AttendanceTeacher.AttendanceStatus>> teacherStatuses = teacherRepository
+                                .findAllByDeletedAtIsNull().stream()
+                                .map(teacher -> Optional.ofNullable(teacherStatusById.get(teacher.getId())))
+                                .toList();
+                DailyAttendanceStatsResponse.Counts teachers = DailyAttendanceStatsResponse.Counts.of(
+                                Collections.frequency(teacherStatuses, Optional.of(AttendanceTeacher.AttendanceStatus.ATTEND)),
+                                Collections.frequency(teacherStatuses, Optional.of(AttendanceTeacher.AttendanceStatus.LATE)),
+                                Collections.frequency(teacherStatuses, Optional.of(AttendanceTeacher.AttendanceStatus.ABSENT)),
+                                Collections.frequency(teacherStatuses, Optional.of(AttendanceTeacher.AttendanceStatus.OTHER)),
+                                Collections.frequency(teacherStatuses, Optional.empty()),
+                                0);
+                return new DailyAttendanceStatsResponse(date, schoolYear, students, teachers);
         }
 
         // Helper class for grade information

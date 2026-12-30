@@ -39,6 +39,7 @@ public class AttendanceAnalysisService {
         private final AttendanceRepository attendanceRepository;
         private final StudentClassRepository studentClassRepository;
         private final TeacherClassRepository teacherClassRepository;
+        private final AttendanceHistoryLoader attendanceHistoryLoader;
 
         public MonthlyClassAttendanceReportResponse getMonthlyClassAttendanceReport(
                         int year,
@@ -86,9 +87,11 @@ public class AttendanceAnalysisService {
                                 targetMonth.atDay(1),
                                 targetMonth.atEndOfMonth(),
                                 schoolYear);
+                AttendanceHistory history = attendanceHistoryLoader.loadUntil(targetMonth.atEndOfMonth());
                 Map<Long, Double> previousMonthRateByClassRoomId = getPreviousMonthRateByClassRoomId(
                                 targetMonth.minusMonths(1),
-                                schoolYear);
+                                schoolYear,
+                                history);
 
                 List<MonthlyClassAttendanceDto> classes = studentClassesByClassRoomId.entrySet().stream()
                                 .map(entry -> {
@@ -105,8 +108,8 @@ public class AttendanceAnalysisService {
                                                                                 .getOrDefault(sunday, Set.of());
                                                                 int attendedCount = countAttended(classStudents,
                                                                                 attendedIds);
-                                                                int totalStudents = countRoster(classStudents, sunday,
-                                                                                attendedIds);
+                                                                int totalStudents = attendedCount + countMissing(history,
+                                                                                classStudents, sunday);
                                                                 return WeeklyClassAttendanceDto.builder()
                                                                                 .date(sunday)
                                                                                 .totalStudents(totalStudents)
@@ -142,8 +145,11 @@ public class AttendanceAnalysisService {
                                                         .classRoomId(classRoomId)
                                                         .className(className)
                                                         .teacherName(teacherName)
-                                                        .totalStudents(countRoster(classStudents,
-                                                                        targetMonth.atEndOfMonth(), Set.of()))
+                                                        .totalStudents((int) history.countPresent(classStudents, targetMonth.atEndOfMonth())
+                                                                        + countMissing(history, classStudents,
+                                                                                        targetMonth.atEndOfMonth()))
+                                                        .longTermAbsentCount((int) history.countLongTermAbsent(
+                                                                        classStudents, targetMonth.atEndOfMonth()))
                                                         .averageAttendedCount(averageAttendedCount)
                                                         .attendanceRate(attendanceRate)
                                                         .previousMonthAttendanceRate(previousRate)
@@ -166,6 +172,7 @@ public class AttendanceAnalysisService {
                                         .className(item.getClassName())
                                         .teacherName(item.getTeacherName())
                                         .totalStudents(item.getTotalStudents())
+                                        .longTermAbsentCount(item.getLongTermAbsentCount())
                                         .averageAttendedCount(item.getAverageAttendedCount())
                                         .attendanceRate(item.getAttendanceRate())
                                         .previousMonthAttendanceRate(item.getPreviousMonthAttendanceRate())
@@ -398,6 +405,7 @@ public class AttendanceAnalysisService {
                 List<StudentClass> allStudentClasses = studentClassRepository.findAllBySchoolYear(schoolYear);
 
                 // 2. 학년별로 그룹화 (중1, 중2, 중3, 고1, 고2, 고3)
+                AttendanceHistory history = attendanceHistoryLoader.loadUntil(endDate);
                 Map<String, List<StudentClass>> studentClassesByGrade = allStudentClasses.stream()
                                 .collect(Collectors.groupingBy(sc -> sc.getClassRoom().getName().split("-")[0].trim()));
 
@@ -407,7 +415,6 @@ public class AttendanceAnalysisService {
                 for (Map.Entry<String, List<StudentClass>> entry : studentClassesByGrade.entrySet()) {
                         String gradeName = entry.getKey();
                         List<StudentClass> gradeStudentClasses = entry.getValue();
-                        int totalStudents = gradeStudentClasses.size();
 
                         // 기간 내 출석/지각 기록 조회
                         List<Attendance> attendances = attendanceRepository
@@ -421,10 +428,17 @@ public class AttendanceAnalysisService {
                                         .map(StudentClass::getId)
                                         .collect(Collectors.toSet());
 
-                        long attendedCount = attendances.stream()
+                        Set<Long> attendedStudentIds = attendances.stream()
                                         .filter(att -> gradeStudentClassIds.contains(att.getStudentClass().getId()))
                                         .map(att -> att.getStudentClass().getStudent().getId())
-                                        .distinct()
+                                        .collect(Collectors.toSet());
+                        int attendedCount = attendedStudentIds.size();
+                        // 전체 인원 = 기간 중 출석한 학생 + 종료일 기준 장기 미출석이 아닌 학생
+                        int totalStudents = (int) gradeStudentClasses.stream()
+                                        .map(StudentClass::getStudent)
+                                        .filter(student -> attendedStudentIds.contains(student.getId())
+                                                        || (student.isRegisteredOn(endDate)
+                                                                        && !history.isLongTermAbsent(student, endDate)))
                                         .count();
 
                         double attendanceRate = totalStudents > 0 ? (attendedCount * 100.0 / totalStudents) : 0.0;
@@ -433,7 +447,7 @@ public class AttendanceAnalysisService {
                                         gradeName,
                                         Math.round(attendanceRate * 100.0) / 100.0, // 소수점 2자리
                                         totalStudents,
-                                        (int) attendedCount));
+                                        attendedCount));
                 }
 
                 return results;
@@ -608,14 +622,12 @@ public class AttendanceAnalysisService {
                 return (int) classStudents.stream().filter(sc -> attendedIds.contains(sc.getId())).count();
         }
 
-        /** 그날까지 등록했거나 그날 출석한 학생 수 */
-        private int countRoster(List<StudentClass> classStudents, LocalDate date, Set<Long> attendedIds) {
-                return (int) classStudents.stream()
-                                .filter(sc -> sc.getStudent().isRegisteredOn(date) || attendedIds.contains(sc.getId()))
-                                .count();
+        private int countMissing(AttendanceHistory history, List<StudentClass> classStudents, LocalDate date) {
+                return (int) history.missing(classStudents, date).count();
         }
 
-        private Map<Long, Double> getPreviousMonthRateByClassRoomId(YearMonth previousMonth, int schoolYear) {
+        private Map<Long, Double> getPreviousMonthRateByClassRoomId(YearMonth previousMonth, int schoolYear,
+                        AttendanceHistory history) {
                 List<LocalDate> previousSundays = getSundaysInMonth(previousMonth);
                 if (previousSundays.isEmpty()) {
                         return Map.of();
@@ -638,11 +650,12 @@ public class AttendanceAnalysisService {
                                                                 .mapToDouble(sunday -> {
                                                                         Set<Long> attendedIds = attendedIdsByDate
                                                                                         .getOrDefault(sunday, Set.of());
-                                                                        int total = countRoster(entry.getValue(),
-                                                                                        sunday, attendedIds);
-                                                                        return total > 0 ? countAttended(
-                                                                                        entry.getValue(), attendedIds)
-                                                                                        * 100.0 / total : 0.0;
+                                                                        int attended = countAttended(entry.getValue(),
+                                                                                        attendedIds);
+                                                                        int total = attended + countMissing(history,
+                                                                                        entry.getValue(), sunday);
+                                                                        return total > 0 ? attended * 100.0 / total
+                                                                                        : 0.0;
                                                                 })
                                                                 .average()
                                                                 .orElse(0.0))));

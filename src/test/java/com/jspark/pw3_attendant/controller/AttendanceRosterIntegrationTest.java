@@ -13,16 +13,17 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.jspark.pw3_attendant.domain.Attendance.Attendance;
 import com.jspark.pw3_attendant.domain.Attendance.Attendance.AttendanceStatus;
+import com.jspark.pw3_attendant.domain.Attendance.AttendanceTeacher;
 import com.jspark.pw3_attendant.domain.ClassRoom.ClassRoom;
 import com.jspark.pw3_attendant.domain.Student.Student;
 import com.jspark.pw3_attendant.domain.StudentClass.StudentClass;
-import com.jspark.pw3_attendant.repository.Student.StudentRepository;
-import com.jspark.pw3_attendant.repository.StudentClass.StudentClassRepository;
+import com.jspark.pw3_attendant.domain.Teacher.Teacher;
 import com.jspark.pw3_attendant.service.Attendance.AttendanceAnalysisService;
 import com.jspark.pw3_attendant.service.Attendance.AttendanceService;
 import com.jspark.pw3_attendant.service.Attendance.AttendanceService.AttendanceUpdateMessage;
 import jakarta.persistence.EntityManager;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -50,8 +51,6 @@ class AttendanceRosterIntegrationTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private EntityManager em;
     @Autowired private ObjectMapper objectMapper;
-    @Autowired private StudentRepository studentRepository;
-    @Autowired private StudentClassRepository studentClassRepository;
     @Autowired private AttendanceAnalysisService analysisService;
     @Autowired private AttendanceService attendanceService;
     @MockBean private SimpMessagingTemplate messagingTemplate;
@@ -120,22 +119,15 @@ class AttendanceRosterIntegrationTest {
         Attendance attendance = attend(newStudent, BEFORE, AttendanceStatus.ATTEND);
         expectSize("/api/student-classes/school-year/2026?date=" + BEFORE, "$[0].students.length()", 2);
         expectSize("/api/attendances/year/2026/date/" + BEFORE, "$.length()", 2);
-        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, BEFORE)).isEqualTo(2);
 
         em.find(Attendance.class, attendance.getId()).setStatus(AttendanceStatus.UNCHECKED);
         em.flush();
         expectSize("/api/student-classes/school-year/2026?date=" + BEFORE, "$[0].students.length()", 1);
-        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, BEFORE)).isEqualTo(1);
     }
 
     @Test
     @DisplayName("통계의 전체 인원도 날짜별 명단 기준이다")
     void totalsUseRoster() {
-        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, BEFORE)).isEqualTo(1);
-        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, AFTER)).isEqualTo(2);
-        assertThat(studentClassRepository.findGradeStudentCountsOn(2026, BEFORE))
-                .singleElement().satisfies(c -> assertThat(c.getTotalCount()).isEqualTo(1));
-        assertThat(studentRepository.countRosterOn(AFTER) - studentRepository.countRosterOn(BEFORE)).isEqualTo(1);
 
         attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
         var report = analysisService.getMonthlyClassAttendanceReport(2026, 3, 2026, 50).getClasses().get(0);
@@ -176,13 +168,60 @@ class AttendanceRosterIntegrationTest {
 
     @Test
     @DisplayName("registered_at이 없는 학생은 생성일을 등록일로 본다")
-    void fallsBackToCreatedAt() {
-        long today = studentRepository.countRosterOn(LocalDate.now());
-        long yesterday = studentRepository.countRosterOn(LocalDate.now().minusDays(1));
+    void fallsBackToCreatedAt() throws Exception {
         assign("등록일없음", null, room);
         em.flush();
-        assertThat(studentRepository.countRosterOn(LocalDate.now())).isEqualTo(today + 1);
-        assertThat(studentRepository.countRosterOn(LocalDate.now().minusDays(1))).isEqualTo(yesterday);
+        em.clear();
+        String roster = "/api/student-classes/school-year/2026?date=";
+        expectSize(roster + AFTER, "$[0].students.length()", 2);
+        expectSize(roster + LocalDate.now(), "$[0].students.length()", 3);
+    }
+
+    @Test
+    @DisplayName("장기 미출석은 명단에 표시하고 모든 통계의 전체 인원에서 뺀다")
+    void longTermAbsentExcludedFromStats() throws Exception {
+        LocalDate first = LocalDate.of(2026, 3, 1);
+        for (int i = 0; i < 4; i++) {
+            attend(oldStudent, first.plusWeeks(i), i == 3 ? AttendanceStatus.LATE : AttendanceStatus.ATTEND);
+        }
+        StudentClass absent = assign("장기미출석", first, room);
+        LocalDate target = first.plusWeeks(4);
+        attend(oldStudent, target, AttendanceStatus.LATE);
+
+        mockMvc.perform(get("/api/student-classes/school-year/2026?date=" + target)).andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].students.length()").value(2))
+                .andExpect(jsonPath("$[0].students[?(@.id==" + absent.getId() + ")].longTermAbsent").value(true))
+                .andExpect(jsonPath("$[0].students[?(@.id==" + oldStudent.getId() + ")].longTermAbsent").value(false))
+                .andExpect(jsonPath("$[0].students[?(@.id==" + oldStudent.getId() + ")].lastAttendedDate")
+                        .value(target.toString()))
+                .andExpect(jsonPath("$[0].students[?(@.id==" + oldStudent.getId() + ")].attendanceStreak").value(5))
+                .andExpect(jsonPath("$[0].students[?(@.id==" + oldStudent.getId() + ")].lateStreak").value(2));
+
+        mockMvc.perform(get("/api/attendances/summary/daily?date=" + target)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.date").value(target.toString()))
+                .andExpect(jsonPath("$.schoolYear").value(2026))
+                .andExpect(jsonPath("$.students.lateCount").value(1))
+                .andExpect(jsonPath("$.students.totalCount").value(1))
+                .andExpect(jsonPath("$.students.longTermAbsentCount").value(1))
+                .andExpect(jsonPath("$.students.attendanceRate").value(100.0));
+        // 한 주 전에는 아직 장기 미출석이 아니다
+        mockMvc.perform(get("/api/attendances/summary/daily?date=" + target.minusWeeks(1)))
+                .andExpect(jsonPath("$.students.uncheckedCount").value(1))
+                .andExpect(jsonPath("$.students.totalCount").value(2))
+                .andExpect(jsonPath("$.students.longTermAbsentCount").value(0))
+                .andExpect(jsonPath("$.students.attendanceRate").value(50.0));
+
+        assertThat(attendanceService.getSundayAttendanceSummary().get(0))
+                .hasFieldOrPropertyWithValue("totalCount", 1L).hasFieldOrPropertyWithValue("longTermAbsentCount", 1L);
+        assertThat(attendanceService.getSundayAttendanceSummaryForClass(room.getId()).get(0))
+                .hasFieldOrPropertyWithValue("totalCount", 1L).hasFieldOrPropertyWithValue("longTermAbsentCount", 1L);
+        assertThat(attendanceService.getGradeSundayAttendanceSummary().get(0).getSundayStats())
+                .filteredOn(stat -> stat.getSunday().equals(target)).singleElement()
+                .hasFieldOrPropertyWithValue("totalCount", 1L).hasFieldOrPropertyWithValue("longTermAbsentCount", 1L);
+        var monthly = analysisService.getMonthlyClassAttendanceReport(2026, 3, 2026, 50).getClasses().get(0);
+        assertThat(monthly.getTotalStudents()).isEqualTo(1);
+        assertThat(monthly.getLongTermAbsentCount()).isEqualTo(1);
+        assertThat(monthly.getWeeklyStats().get(4).getAttendanceRate()).isEqualTo(100.0);
     }
 
     @Test
@@ -244,6 +283,32 @@ class AttendanceRosterIntegrationTest {
                 .andExpect(jsonPath("$.registeredAt").value("2026-03-01"));
         mockMvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content(base + "}"))
                 .andExpect(jsonPath("$.registeredAt").value("2026-03-01"));
+    }
+
+    @Test
+    @DisplayName("하루 통계는 교사도 집계하고 삭제된 교사의 기록은 무시한다")
+    void dailyTeacherStats() throws Exception {
+        teacherAttendance(null, AttendanceTeacher.AttendanceStatus.ATTEND);
+        teacherAttendance(LocalDateTime.now(), AttendanceTeacher.AttendanceStatus.LATE);
+        em.persist(new Teacher());
+        em.flush();
+        em.clear();
+        mockMvc.perform(get("/api/attendances/summary/daily?date=" + BEFORE)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.teachers.attendCount").value(1))
+                .andExpect(jsonPath("$.teachers.lateCount").value(0))
+                .andExpect(jsonPath("$.teachers.uncheckedCount").value(1))
+                .andExpect(jsonPath("$.teachers.attendanceRate").value(50.0));
+    }
+
+    private void teacherAttendance(LocalDateTime deletedAt, AttendanceTeacher.AttendanceStatus value) {
+        Teacher teacher = new Teacher();
+        ReflectionTestUtils.setField(teacher, "deletedAt", deletedAt);
+        em.persist(teacher);
+        AttendanceTeacher attendance = new AttendanceTeacher();
+        attendance.setTeacher(teacher);
+        attendance.setDate(BEFORE);
+        attendance.setStatus(value);
+        em.persist(attendance);
     }
 
     private void expectSize(String url, String path, int size) throws Exception {

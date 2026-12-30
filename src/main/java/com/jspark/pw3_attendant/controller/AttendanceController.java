@@ -39,6 +39,13 @@ public class AttendanceController {
         return ResponseEntity.ok(response);
     }
 
+    @GetMapping("/summary/daily")
+    @Operation(summary = "하루 출석 통계 (학생/교사, 장기 미출석 제외)")
+    public DailyAttendanceStatsResponse getDailyAttendanceStats(
+            @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date) {
+        return attendanceService.getDailyAttendanceStats(date);
+    }
+
     @GetMapping("/summary/sundays")
     @Operation(summary = "일요일별 전체 출석 요약 조회")
     public ResponseEntity<List<SundayAttendanceSummaryResponse>> getSundayAttendanceSummary() {

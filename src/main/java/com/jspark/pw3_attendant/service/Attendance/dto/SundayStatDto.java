@@ -11,4 +11,5 @@ public class SundayStatDto {
     private long attendedCount;
     private long totalCount;
     private double attendanceRate;
+    private long longTermAbsentCount;
 }

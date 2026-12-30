@@ -12,7 +12,8 @@ public class MonthlyClassAttendanceDto {
     private Long classRoomId;
     private String className;
     private String teacherName;
-    private int totalStudents;
+    private int totalStudents; // 월말 기준, 장기 미출석 제외
+    private int longTermAbsentCount;
     private double averageAttendedCount;
     private double attendanceRate;
     private Double previousMonthAttendanceRate;

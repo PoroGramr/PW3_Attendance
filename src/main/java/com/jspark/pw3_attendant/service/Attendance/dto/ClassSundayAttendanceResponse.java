@@ -9,5 +9,6 @@ import lombok.Getter;
 public class ClassSundayAttendanceResponse {
     private LocalDate sunday;
     private long attendedCount;
-    private long totalCount;
+    private long totalCount; // 장기 미출석 제외
+    private long longTermAbsentCount;
 }
