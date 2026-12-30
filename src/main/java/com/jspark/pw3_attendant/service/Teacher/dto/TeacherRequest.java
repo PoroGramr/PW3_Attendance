@@ -23,4 +23,6 @@ public class TeacherRequest {
     private String phone;
     private TeacherType teacherType;
     private String memo;
+    @JsonFormat(pattern = "yyyy-MM-dd")
+    private LocalDate registeredAt;
 }

@@ -36,6 +36,8 @@ public class TeacherResponse {
     private boolean hasFaceImage;
     private LocalDateTime deletedAt;
     private Map<Integer, List<ClassRoomResponse>> classesByYear;
+    @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd")
+    private LocalDate registeredAt;
 
 
     public static TeacherResponse from(Teacher teacher, Map<Integer, List<ClassRoomResponse>> classesByYear) {
@@ -49,7 +51,8 @@ public class TeacherResponse {
             teacher.getMemo(),
             teacher.getFaceImageKey() != null && !teacher.getFaceImageKey().isBlank(),
             teacher.getDeletedAt(),
-            classesByYear
+            classesByYear,
+            teacher.getEffectiveRegisteredAt()
         );
     }
 
@@ -64,7 +67,8 @@ public class TeacherResponse {
             teacher.getMemo(),
             teacher.getFaceImageKey() != null && !teacher.getFaceImageKey().isBlank(),
             teacher.getDeletedAt(),
-            null // 담당 반 정보는 포함하지 않음
+            null, // 담당 반 정보는 포함하지 않음
+            teacher.getEffectiveRegisteredAt()
         );
     }
 }

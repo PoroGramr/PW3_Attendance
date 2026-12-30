@@ -44,6 +44,20 @@ public class Teacher extends BaseEntity {
     @Column
     private LocalDateTime deletedAt;
 
+    @Column(name = "registered_at")
+    private LocalDate registeredAt; // 실제 등록일 (없으면 생성일을 등록일로 본다)
+
+    public void setRegisteredAt(LocalDate registeredAt) {
+        this.registeredAt = registeredAt;
+    }
+
+    public LocalDate getEffectiveRegisteredAt() {
+        if (registeredAt != null) {
+            return registeredAt;
+        }
+        return getCreatedAt() == null ? null : getCreatedAt().toLocalDate();
+    }
+
     public void setFaceImageKey(String faceImageKey) {
         this.faceImageKey = faceImageKey;
     }

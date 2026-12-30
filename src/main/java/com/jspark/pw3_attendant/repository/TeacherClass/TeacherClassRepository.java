@@ -23,7 +23,16 @@ public interface TeacherClassRepository extends JpaRepository<TeacherClass, Long
     @EntityGraph(attributePaths = { "teacher", "classRoom" })
     List<TeacherClass> findAllBySchoolYearAndClassRoomIn(Integer schoolYear, List<ClassRoom> classRooms);
 
-    @EntityGraph(attributePaths = { "teacher", "classRoom" })
-    @Query("SELECT tc FROM TeacherClass tc")
-    List<TeacherClass> findAllWithTeacherAndClassRoom();
+    // 삭제된 교사의 담당 반도 조회되도록 교사 엔티티를 읽지 않는다
+    @Query("SELECT tc.teacher.id AS teacherId, tc.schoolYear AS schoolYear, c AS classRoom "
+            + "FROM TeacherClass tc JOIN tc.classRoom c")
+    List<TeacherClassRoom> findAllTeacherClassRooms();
+
+    interface TeacherClassRoom {
+        Long getTeacherId();
+
+        Integer getSchoolYear();
+
+        ClassRoom getClassRoom();
+    }
 }

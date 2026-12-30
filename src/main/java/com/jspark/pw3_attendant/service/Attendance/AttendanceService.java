@@ -134,30 +134,25 @@ public class AttendanceService {
                                 .collect(Collectors.toList());
 
                 // 2. 교사별 출석 정보 계산 (N+1 최적화)
-                List<Teacher> allTeachers = teacherRepository.findAllByDeletedAtIsNull();
-                List<AttendanceTeacher> allTeacherAttendancesInDate = attendanceTeacherRepository.findByDate(date);
-                Map<Long, AttendanceTeacher> teacherAttendanceByTeacherId = allTeacherAttendancesInDate.stream()
-                                .collect(Collectors.toMap(att -> att.getTeacher().getId(), att -> att));
+                Map<Long, AttendanceTeacherRepository.TeacherStatus> teacherStatusById = attendanceTeacherRepository
+                                .findStatusesByDate(date).stream()
+                                .collect(Collectors.toMap(AttendanceTeacherRepository.TeacherStatus::getTeacherId,
+                                                status -> status));
 
-                List<TeacherAttendanceSummary> teacherAttendances = allTeachers.stream()
+                List<TeacherAttendanceSummary> teacherAttendances = teacherRepository.findRosterOn(date).stream()
                                 .map(teacher -> {
-                                        AttendanceTeacher attendance = teacherAttendanceByTeacherId
+                                        AttendanceTeacherRepository.TeacherStatus record = teacherStatusById
                                                         .get(teacher.getId());
                                         return TeacherAttendanceSummary.builder()
                                                         .teacherId(teacher.getId())
                                                         .teacherName(teacher.getName())
-                                                        .status(Optional.ofNullable(attendance)
-                                                                        .map(att -> AttendanceStatus.valueOf(
-                                                                                        att.getStatus().name()))
-                                                                        .orElse(null))
-                                                        .updatedAt(
-                                                                        Optional.ofNullable(attendance).map(
-                                                                                        AttendanceTeacher::getUpdatedAt)
-                                                                                        .orElse(null))
+                                                        .status(record == null ? null
+                                                                        : AttendanceStatus.valueOf(
+                                                                                        record.getStatus().name()))
+                                                        .updatedAt(record == null ? null : record.getUpdatedAt())
                                                         .build();
                                 })
-                                .sorted(Comparator.comparing(TeacherAttendanceSummary::getTeacherName))
-                                .collect(Collectors.toList());
+                                .toList();
 
                 // 3. 최종 응답 조합
                 return new DailyAttendanceSummaryResponse(date, schoolYear, classAttendances, teacherAttendances);
@@ -589,7 +584,7 @@ public class AttendanceService {
                                 .collect(Collectors.toMap(AttendanceTeacherRepository.TeacherStatus::getTeacherId,
                                                 AttendanceTeacherRepository.TeacherStatus::getStatus));
                 List<Optional<AttendanceTeacher.AttendanceStatus>> teacherStatuses = teacherRepository
-                                .findAllByDeletedAtIsNull().stream()
+                                .findRosterOn(date).stream()
                                 .map(teacher -> Optional.ofNullable(teacherStatusById.get(teacher.getId())))
                                 .toList();
                 DailyAttendanceStatsResponse.Counts teachers = DailyAttendanceStatsResponse.Counts.of(

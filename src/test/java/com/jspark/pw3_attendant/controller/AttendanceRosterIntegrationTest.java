@@ -286,39 +286,85 @@ class AttendanceRosterIntegrationTest {
     }
 
     @Test
-    @DisplayName("하루 통계는 교사도 집계하고 삭제된 교사의 기록은 무시한다")
-    void dailyTeacherStats() throws Exception {
-        teacherAttendance(null, AttendanceTeacher.AttendanceStatus.ATTEND);
-        teacherAttendance(LocalDateTime.now(), AttendanceTeacher.AttendanceStatus.LATE);
-        em.persist(new Teacher());
+    @DisplayName("교사 명단과 통계는 등록일과 삭제일을 기준으로 한다")
+    void teacherRosterFollowsRegistrationAndDeletion() throws Exception {
+        Teacher current = teacher("가현재", BEFORE, null);
+        Teacher later = teacher("나나중등록", AFTER, null);
+        Teacher retired = teacher("다퇴임", BEFORE.minusYears(1), AFTER.atTime(12, 0));
+        Teacher left = teacher("라이미퇴임", BEFORE.minusYears(1), BEFORE.atStartOfDay());
+        teacherAttendance(retired, BEFORE, AttendanceTeacher.AttendanceStatus.LATE);
         em.flush();
         em.clear();
+
+        // 등록일 당일부터, 삭제일 전날까지 보인다
+        expectTeachers(BEFORE.minusDays(1), retired, left);
+        expectTeachers(BEFORE, current, retired);
+        expectTeachers(AFTER.minusDays(1), current, retired);
+        expectTeachers(AFTER, current, later);
+
         mockMvc.perform(get("/api/attendances/summary/daily?date=" + BEFORE)).andExpect(status().isOk())
-                .andExpect(jsonPath("$.teachers.attendCount").value(1))
-                .andExpect(jsonPath("$.teachers.lateCount").value(0))
+                .andExpect(jsonPath("$.teachers.lateCount").value(1))
                 .andExpect(jsonPath("$.teachers.uncheckedCount").value(1))
+                .andExpect(jsonPath("$.teachers.totalCount").value(2))
                 .andExpect(jsonPath("$.teachers.attendanceRate").value(50.0));
+        // 날짜 없이 부르면 지금처럼 현재 교사 전체
+        expectSize("/api/teacher", "$.length()", 2);
     }
 
     @Test
-    @DisplayName("삭제된 교사의 출석 기록이 있는 날짜도 조회되고 그 교사만 빠진다")
-    void deletedTeacherDoesNotBreakQueries() throws Exception {
-        teacherAttendance(null, AttendanceTeacher.AttendanceStatus.ATTEND);
-        teacherAttendance(LocalDateTime.now(), AttendanceTeacher.AttendanceStatus.LATE);
+    @DisplayName("등록 전이거나 삭제된 교사도 그날 출석했으면 명단에 포함하고, 결석 기록만으로는 포함하지 않는다")
+    void attendedTeacherIsAlwaysOnRoster() throws Exception {
+        Teacher early = teacher("가등록전", AFTER, null);
+        Teacher sameDay = teacher("나당일삭제", BEFORE.minusYears(1), BEFORE.atTime(15, 0));
+        Teacher absent = teacher("다결석", AFTER, null);
+        teacherAttendance(early, BEFORE, AttendanceTeacher.AttendanceStatus.ATTEND);
+        teacherAttendance(sameDay, BEFORE, AttendanceTeacher.AttendanceStatus.LATE);
+        teacherAttendance(absent, BEFORE, AttendanceTeacher.AttendanceStatus.ABSENT);
         em.flush();
         em.clear();
-        expectSize("/api/attendance/teachers/status?date=" + BEFORE, "$.length()", 1);
-        expectSize("/api/attendances/summary-by-date?schoolYear=2026&date=" + BEFORE, "$.teacherAttendances.length()", 1);
+        expectTeachers(BEFORE, early, sameDay);
     }
 
-    private void teacherAttendance(LocalDateTime deletedAt, AttendanceTeacher.AttendanceStatus value) {
+    @Test
+    @DisplayName("교사 등록일은 생략하면 오늘이고, 수정할 때 생략하면 유지된다")
+    void teacherRegisteredAt() throws Exception {
+        String today = LocalDate.now().toString();
+        mockMvc.perform(post("/api/teacher").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"새교사\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.registeredAt").value(today));
+        Teacher saved = teacher("기존교사", BEFORE, null);
+        em.flush();
+        String url = "/api/teacher/" + saved.getId();
+        mockMvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"이름변경\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.registeredAt").value(BEFORE.toString()));
+        mockMvc.perform(put(url).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"이름변경\",\"registeredAt\":\"" + AFTER + "\"}"))
+                .andExpect(status().isOk()).andExpect(jsonPath("$.registeredAt").value(AFTER.toString()));
+    }
+
+    private void expectTeachers(LocalDate date, Teacher... teachers) throws Exception {
+        Integer[] ids = java.util.Arrays.stream(teachers).map(t -> t.getId().intValue()).toArray(Integer[]::new);
+        for (String[] api : new String[][] {
+                {"/api/teacher?date=", "$[*].id"},
+                {"/api/attendance/teachers/status?date=", "$[*].teacherId"},
+                {"/api/attendances/summary-by-date?schoolYear=2026&date=", "$.teacherAttendances[*].teacherId"}}) {
+            mockMvc.perform(get(api[0] + date)).andExpect(status().isOk())
+                    .andExpect(jsonPath(api[1]).value(org.hamcrest.Matchers.contains(ids)));
+        }
+    }
+
+    private Teacher teacher(String name, LocalDate registeredAt, LocalDateTime deletedAt) {
         Teacher teacher = new Teacher();
-        teacher.setName("교사");
+        teacher.setName(name);
+        teacher.setRegisteredAt(registeredAt);
         ReflectionTestUtils.setField(teacher, "deletedAt", deletedAt);
         em.persist(teacher);
+        return teacher;
+    }
+
+    private void teacherAttendance(Teacher teacher, LocalDate date, AttendanceTeacher.AttendanceStatus value) {
         AttendanceTeacher attendance = new AttendanceTeacher();
         attendance.setTeacher(teacher);
-        attendance.setDate(BEFORE);
+        attendance.setDate(date);
         attendance.setStatus(value);
         em.persist(attendance);
     }
