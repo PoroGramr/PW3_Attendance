@@ -1,7 +1,18 @@
 # 출석 API 변경사항 (프론트 전달용)
 
 - 기존 API 경로와 응답 필드는 그대로입니다. 아래 내용은 모두 **추가**이고, 예외는 맨 아래 "동작이 바뀐 것"입니다.
-- 백엔드가 배포된 뒤에 적용해 주세요.
+- 백엔드는 2026-12-30에 운영(`https://pw3.porogramr.com`) 배포가 끝났습니다. 바로 적용하시면 됩니다.
+
+## 일정: 2027-01-03(일) 전까지
+
+| 순서 | 할 일 | 담당 |
+|---|---|---|
+| 1 | 등록일 기준 명단(1번), 실시간 갱신 수정(2번) 배포 | 프론트 |
+| 2 | 2027학년도 반 배정 | 백엔드/운영 |
+| 3 | 학년도 `2026` 고정값 제거(3번) 배포 | 프론트 |
+
+- **3은 반드시 2가 끝난 뒤에 배포해 주세요.** 2026-12-30 기준으로 2027학년도 반 배정이 아직 없어서, 먼저 배포하면 1월 1일부터 출석 화면의 명단이 비게 됩니다. 배정이 끝나면 알려드리겠습니다.
+- 1월 3일 21시에 Acts29 자동 동기화가 2027학년도 반의 출석을 읽습니다. 그때까지 3이 배포되지 않으면 화면에서 체크한 출석이 2026학년도 반에 저장돼서 **Acts29에 반영되지 않습니다.**
 
 ## 1. 필수: 등록 전 학생이 과거 날짜에 보이는 문제
 
@@ -22,8 +33,8 @@ GET /api/student-classes/class/{classRoomId}/year/{schoolYear}?date=2026-03-05
 | 파일 | 변경 |
 |---|---|
 | `app/(shared)/(api)/student.ts` `getStudentClassesByYear` | `date?: string` 인자를 받아 쿼리로 전달 |
-| `app/(shared)/(hooks)/useStudentAttendance.ts:73` | `getStudentClassesByYear(schoolYear, date)` |
-| `parent-attendance/components/ParentsAttendance.tsx:49` | `getStudentClassesByYear(schoolYear, sunday)` |
+| `app/(shared)/(hooks)/useStudentAttendance.ts:73` | `getStudentClassesByYear(2026, date)` (`2026`은 3번에서 제거) |
+| `parent-attendance/components/ParentsAttendance.tsx:49` | `getStudentClassesByYear(2026, sunday)` (`2026`은 3번에서 제거) |
 
 ```ts
 export const getStudentClassesByYear = async (schoolYear: number, date?: string): Promise<StudentClassItem[]> => {
@@ -35,7 +46,22 @@ export const getStudentClassesByYear = async (schoolYear: number, date?: string)
 };
 ```
 
-## 2. 필수: 다른 날짜의 실시간 출석이 현재 화면에 표시되는 문제
+## 2. 필수: 실시간 출석 갱신
+
+### 2-1. 접속 주소 변경
+
+`useAttendanceWebSocket.ts:32`에 고정된 `api.pw3hub.xyz`가 응답하지 않습니다(2026-12-30 확인). 운영 서버 주소로 바꿔 주세요.
+
+```ts
+// 변경 전
+new SockJS("https://api.pw3hub.xyz/ws-attendance")
+// 변경 후
+new SockJS("https://pw3.porogramr.com/ws-attendance")
+```
+
+배포 환경변수 `API_URL`도 `pw3.porogramr.com`을 보고 있는지 함께 확인해 주세요.
+
+### 2-2. 다른 날짜의 출석이 현재 화면에 표시되는 문제
 
 `/topic/attendance` 메시지에 `date`와 `studentId`가 추가됐습니다. `id`의 의미는 그대로입니다(학생은 studentClassId, 교사는 teacherId).
 
@@ -58,20 +84,28 @@ export const getStudentClassesByYear = async (schoolYear: number, date?: string)
 if (data.date !== date) return;
 ```
 
-## 3. 필수(2027-01-01 전): 학년도 `2026` 고정값 제거
+## 3. 필수(2027학년도 반 배정 후): 학년도 `2026` 고정값 제거
 
-학년도는 **1월에 시작**합니다. 출석 화면은 조회 날짜의 연도를 학년도로 쓰면 됩니다.
+학년도는 **1월에 시작**합니다. `2027`로 바꾸지 말고 조회 날짜의 연도를 학년도로 써 주세요. 그래야 2026년 날짜를 조회하면 2026학년도 반이, 2027년 날짜를 조회하면 2027학년도 반이 나옵니다.
 
 ```ts
 const schoolYear = Number(date.slice(0, 4));
 ```
 
-고칠 곳: `useStudentAttendance.ts:73-74`, `AttendanceManagement.tsx:139`, `parent-attendance/components/ParentsAttendance.tsx:49`, `attendance/components/ParentsAttendance.tsx:32`
+고칠 곳:
+
+| 파일 | 현재 |
+|---|---|
+| `app/(shared)/(hooks)/useStudentAttendance.ts:73` | `getStudentClassesByYear(2026)` |
+| `app/(shared)/(hooks)/useStudentAttendance.ts:74` | `getStudentAttendances(2026, date)` |
+| `app/(app)/management/components/AttendanceManagement.tsx:139` | `getStudentAttendances(2026, selectedDate)` |
+| `app/(app)/parent-attendance/components/ParentsAttendance.tsx:49` | `getStudentClassesByYear(2026)` |
+| `app/(app)/attendance/components/ParentsAttendance.tsx:32` | `getStudentClassesByYear(2026)` |
 
 ## 4. 권장: studentId로 출석 체크
 
 ```
-PUT /api/attendances/students/{studentId}/{date}?schoolYear=2026
+PUT /api/attendances/students/{studentId}/{date}?schoolYear={schoolYear}
 { "status": "ATTEND" }        // ATTEND | LATE | ABSENT | OTHER
 
 GET /api/attendances/students/{studentId}

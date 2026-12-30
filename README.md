@@ -229,6 +229,7 @@ http://localhost:8080/swagger-ui/index.html
 | `PUT` | `/api/students/{id}` | 학생 정보 수정 |
 | `DELETE` | `/api/students/{id}` | 학생 삭제 (Soft Delete) |
 | `DELETE` | `/api/students/graduated/{id}` | 학생 졸업 처리 |
+| `POST` | `/api/student-classes/promote-year` | 학년도 전체 진급 (반 생성 + 진급 + 고3 졸업, 기본 미리보기) |
 | `POST` | `/api/students/{studentId}/send-qr` | QR 코드 SMS 발송 |
 | `GET` | `/api/students/registrations/by-year/{year}` | 연도별 월별 등록 현황 |
 

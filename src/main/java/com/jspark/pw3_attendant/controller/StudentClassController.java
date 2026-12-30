@@ -10,12 +10,15 @@ import com.jspark.pw3_attendant.service.StudentClass.dto.StudentClassResponse;
 import com.jspark.pw3_attendant.service.StudentClass.dto.StudentSummaryResponse;
 import com.jspark.pw3_attendant.service.promotion.PromotionService;
 import com.jspark.pw3_attendant.service.promotion.dto.PromotionRequestDto;
+import com.jspark.pw3_attendant.service.promotion.dto.YearPromotionRequest;
+import com.jspark.pw3_attendant.service.promotion.dto.YearPromotionResponse;
 import io.swagger.v3.oas.annotations.Operation;
 import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -44,6 +47,14 @@ public class StudentClassController {
     public ResponseEntity<Void> promoteStudents(@RequestBody PromotionRequestDto request) {
         promotionService.promoteStudents(request);
         return ResponseEntity.ok().build();
+    }
+
+    @PostMapping("/promote-year")
+    @PreAuthorize("hasAnyRole('ADMIN', 'SUPER_ADMIN')")
+    @Operation(summary = "학년도 전체 진급 (반 생성 + 진급 + 고3 졸업)",
+        description = "dryRun을 생략하면 미리보기만 한다. 실제 반영은 dryRun=false")
+    public YearPromotionResponse promoteYear(@RequestBody YearPromotionRequest request) {
+        return promotionService.promoteYear(request);
     }
 
     @GetMapping("/classroom/{classRoomId}")
