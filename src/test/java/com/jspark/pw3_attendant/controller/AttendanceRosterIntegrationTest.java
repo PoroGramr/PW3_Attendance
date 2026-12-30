@@ -3,6 +3,7 @@ package com.jspark.pw3_attendant.controller;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -341,6 +342,100 @@ class AttendanceRosterIntegrationTest {
                 .andExpect(status().isOk()).andExpect(jsonPath("$.registeredAt").value(AFTER.toString()));
     }
 
+    @Test
+    @DisplayName("휴직 기간에는 명단과 통계에서 빠지고, 복귀일부터 다시 나온다")
+    void teacherOnLeave() throws Exception {
+        LocalDate registered = BEFORE.minusYears(1);
+        Teacher stay = teacher("가계속", registered, null);
+        Teacher soldier = teacher("나입대", registered, null);
+        em.flush();
+        String url = "/api/teacher/" + soldier.getId() + "/leaves";
+        LocalDate back = BEFORE.plusWeeks(4);
+        leave(post(url), BEFORE, back, "MILITARY").andExpect(status().isCreated())
+                .andExpect(jsonPath("$.startDate").value(BEFORE.toString()))
+                .andExpect(jsonPath("$.returnDate").value(back.toString()));
+        // 휴가 나와서 출석한 날은 포함하고 휴직은 유지한다
+        teacherAttendance(soldier, BEFORE.plusWeeks(1), AttendanceTeacher.AttendanceStatus.ATTEND);
+        em.flush();
+        em.clear();
+
+        expectTeachers(BEFORE.minusDays(1), stay, soldier);
+        expectTeachers(BEFORE, stay);
+        expectTeachers(BEFORE.plusWeeks(1), stay, soldier);
+        expectTeachers(BEFORE.plusWeeks(2), stay);
+        expectTeachers(back.minusDays(1), stay);
+        expectTeachers(back, stay, soldier);
+        mockMvc.perform(get("/api/attendances/summary/daily?date=" + BEFORE))
+                .andExpect(jsonPath("$.teachers.totalCount").value(1));
+        mockMvc.perform(get("/api/teacher?date=" + BEFORE.plusWeeks(1)))
+                .andExpect(jsonPath("$[0].currentLeave").value(org.hamcrest.Matchers.nullValue()))
+                .andExpect(jsonPath("$[1].currentLeave.reason").value("MILITARY"));
+    }
+
+    @Test
+    @DisplayName("휴직 중이어도 교사 관리 목록에는 남고, 복귀일을 넣거나 기록을 지우면 돌아온다")
+    void returnFromLeave() throws Exception {
+        LocalDate today = LocalDate.now();
+        Teacher teacher = teacher("유학", today.minusYears(1), null);
+        em.flush();
+        String url = "/api/teacher/" + teacher.getId() + "/leaves";
+        String body = leave(post(url), today.minusMonths(1), null, "STUDY_ABROAD").andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        String leaveUrl = url + "/" + com.jayway.jsonpath.JsonPath.read(body, "$.id");
+        mockMvc.perform(get("/api/teacher")).andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].currentLeave.reason").value("STUDY_ABROAD"));
+        mockMvc.perform(get("/api/teacher/" + teacher.getId()))
+                .andExpect(jsonPath("$.currentLeave.reason").value("STUDY_ABROAD"));
+        expectTeachers(today);
+
+        leave(put(leaveUrl), today.minusMonths(1), today, "STUDY_ABROAD").andExpect(status().isOk());
+        em.flush();
+        expectTeachers(today, teacher);
+        mockMvc.perform(get("/api/teacher"))
+                .andExpect(jsonPath("$[0].currentLeave").value(org.hamcrest.Matchers.nullValue()));
+        expectSize(url, "$.length()", 1);
+
+        mockMvc.perform(delete(leaveUrl)).andExpect(status().isNoContent());
+        em.flush();
+        expectSize(url, "$.length()", 0);
+        expectTeachers(today.minusDays(7), teacher);
+    }
+
+    @Test
+    @DisplayName("잘못된 휴직 기간, 겹치는 기간, 다른 교사의 기록은 거절한다")
+    void rejectsInvalidLeave() throws Exception {
+        Teacher teacher = teacher("교사", BEFORE.minusYears(1), null);
+        Teacher other = teacher("다른교사", BEFORE.minusYears(1), null);
+        em.flush();
+        String url = "/api/teacher/" + teacher.getId() + "/leaves";
+        leave(post(url), BEFORE, BEFORE, "OTHER").andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_LEAVE_PERIOD"));
+        mockMvc.perform(post(url).contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+        String body = leave(post(url), BEFORE, AFTER, "OTHER").andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+        Object id = com.jayway.jsonpath.JsonPath.read(body, "$.id");
+        leave(post(url), AFTER.minusDays(1), null, "OTHER").andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("TEACHER_LEAVE_OVERLAPPED"));
+        leave(post(url), BEFORE.minusDays(7), null, "OTHER").andExpect(status().isConflict());
+        // 복귀한 날부터 다시 휴직할 수 있고, 자기 기간은 수정할 수 있다
+        leave(post(url), AFTER, null, "OTHER").andExpect(status().isCreated());
+        leave(put(url + "/" + id), BEFORE.plusDays(1), AFTER, "OTHER").andExpect(status().isOk());
+        leave(put("/api/teacher/" + other.getId() + "/leaves/" + id), BEFORE, AFTER, "OTHER")
+                .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TEACHER_LEAVE_NOT_FOUND"));
+        mockMvc.perform(get("/api/teacher/999999/leaves")).andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("TEACHER_NOT_FOUND"));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions leave(
+            org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder request,
+            LocalDate start, LocalDate back, String reason) throws Exception {
+        return mockMvc.perform(request.contentType(MediaType.APPLICATION_JSON).content(
+                "{\"startDate\":\"" + start + "\",\"returnDate\":" + (back == null ? "null" : "\"" + back + "\"")
+                        + ",\"reason\":\"" + reason + "\"}"));
+    }
+
     private void expectTeachers(LocalDate date, Teacher... teachers) throws Exception {
         Integer[] ids = java.util.Arrays.stream(teachers).map(t -> t.getId().intValue()).toArray(Integer[]::new);
         for (String[] api : new String[][] {
@@ -348,7 +443,7 @@ class AttendanceRosterIntegrationTest {
                 {"/api/attendance/teachers/status?date=", "$[*].teacherId"},
                 {"/api/attendances/summary-by-date?schoolYear=2026&date=", "$.teacherAttendances[*].teacherId"}}) {
             mockMvc.perform(get(api[0] + date)).andExpect(status().isOk())
-                    .andExpect(jsonPath(api[1]).value(org.hamcrest.Matchers.contains(ids)));
+                    .andExpect(jsonPath(api[1]).value(org.hamcrest.Matchers.equalTo(java.util.List.of(ids))));
         }
     }
 

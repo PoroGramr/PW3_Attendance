@@ -1,7 +1,9 @@
 package com.jspark.pw3_attendant.service.Teacher;
 
 import com.jspark.pw3_attendant.domain.Teacher.Teacher;
+import com.jspark.pw3_attendant.domain.Teacher.TeacherLeave;
 import com.jspark.pw3_attendant.domain.TeacherClass.TeacherClass;
+import com.jspark.pw3_attendant.repository.Teacher.TeacherLeaveRepository;
 import com.jspark.pw3_attendant.repository.Teacher.TeacherRepository;
 import com.jspark.pw3_attendant.repository.TeacherClass.TeacherClassRepository;
 import com.jspark.pw3_attendant.repository.TeacherClass.TeacherClassRepository.TeacherClassRoom;
@@ -23,6 +25,7 @@ public class TeacherService {
 
     private final TeacherRepository teacherRepository;
     private final TeacherClassRepository teacherClassRepository;
+    private final TeacherLeaveRepository teacherLeaveRepository;
 
     public TeacherResponse findById(Long teacherId) {
         Teacher teacher = teacherRepository.findByIdAndDeletedAtIsNull(teacherId)
@@ -32,8 +35,12 @@ public class TeacherService {
                 .collect(Collectors.groupingBy(
                         TeacherClass::getSchoolYear,
                         Collectors.mapping(tc -> ClassRoomResponse.from(tc.getClassRoom()), Collectors.toList())));
+        TeacherLeave currentLeave = teacherLeaveRepository.findAllByTeacherIdOrderByStartDateDesc(teacherId).stream()
+                .filter(leave -> leave.isOnLeave(LocalDate.now()))
+                .findFirst()
+                .orElse(null);
 
-        return TeacherResponse.from(teacher, classesByYear);
+        return TeacherResponse.from(teacher, classesByYear, currentLeave);
     }
 
     /** date가 있으면 그 날짜의 명단(이후 삭제된 선생님 포함), 없으면 현재 선생님 전체를 조회한다. */
@@ -59,12 +66,18 @@ public class TeacherService {
                                 Collectors.mapping(tc -> ClassRoomResponse.from(tc.getClassRoom()),
                                         Collectors.toList()))));
 
-        // 4. 선생님별로 반 정보 매핑
+        // 4. 기준일에 휴직 중인 선생님 (기간이 겹칠 수 없어 한 명당 최대 하나)
+        LocalDate baseDate = date != null ? date : LocalDate.now();
+        Map<Long, TeacherLeave> leaveByTeacherId = teacherLeaveRepository.findAll().stream()
+                .filter(leave -> leave.isOnLeave(baseDate))
+                .collect(Collectors.toMap(TeacherLeave::getTeacherId, leave -> leave, (first, second) -> first));
+
+        // 5. 선생님별로 반 정보와 휴직 매핑
         return teachers.stream()
                 .map(teacher -> {
                     Map<Integer, List<ClassRoomResponse>> classesByYear = teacherClassMap
                             .getOrDefault(teacher.getId(), Map.of());
-                    return TeacherResponse.from(teacher, classesByYear);
+                    return TeacherResponse.from(teacher, classesByYear, leaveByTeacherId.get(teacher.getId()));
                 })
                 .collect(Collectors.toList());
     }
