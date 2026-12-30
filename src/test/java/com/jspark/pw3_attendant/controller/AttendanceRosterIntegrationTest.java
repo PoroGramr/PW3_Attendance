@@ -300,8 +300,20 @@ class AttendanceRosterIntegrationTest {
                 .andExpect(jsonPath("$.teachers.attendanceRate").value(50.0));
     }
 
+    @Test
+    @DisplayName("삭제된 교사의 출석 기록이 있는 날짜도 조회되고 그 교사만 빠진다")
+    void deletedTeacherDoesNotBreakQueries() throws Exception {
+        teacherAttendance(null, AttendanceTeacher.AttendanceStatus.ATTEND);
+        teacherAttendance(LocalDateTime.now(), AttendanceTeacher.AttendanceStatus.LATE);
+        em.flush();
+        em.clear();
+        expectSize("/api/attendance/teachers/status?date=" + BEFORE, "$.length()", 1);
+        expectSize("/api/attendances/summary-by-date?schoolYear=2026&date=" + BEFORE, "$.teacherAttendances.length()", 1);
+    }
+
     private void teacherAttendance(LocalDateTime deletedAt, AttendanceTeacher.AttendanceStatus value) {
         Teacher teacher = new Teacher();
+        teacher.setName("교사");
         ReflectionTestUtils.setField(teacher, "deletedAt", deletedAt);
         em.persist(teacher);
         AttendanceTeacher attendance = new AttendanceTeacher();

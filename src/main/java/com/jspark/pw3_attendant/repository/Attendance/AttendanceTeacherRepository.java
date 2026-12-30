@@ -20,7 +20,9 @@ public interface AttendanceTeacherRepository extends JpaRepository<AttendanceTea
     // 선생님과 날짜에 해당하는 출석 기록이 존재하는지 확인
     boolean existsByTeacherAndDate(Teacher teacher, LocalDate date);
 
-    List<AttendanceTeacher> findByDate(LocalDate date);
+    // 삭제된 교사는 @Where 때문에 로딩할 수 없어 기록을 함께 읽으면 조회 전체가 실패하므로 제외한다
+    @Query("SELECT a FROM AttendanceTeacher a JOIN FETCH a.teacher t WHERE a.date = :date AND t.deletedAt IS NULL")
+    List<AttendanceTeacher> findByDate(@Param("date") LocalDate date);
 
     // 삭제된 교사의 기록이 있어도 조회되도록 교사 엔티티를 읽지 않는다
     @Query("SELECT a.teacher.id AS teacherId, a.status AS status FROM AttendanceTeacher a WHERE a.date = :date")
