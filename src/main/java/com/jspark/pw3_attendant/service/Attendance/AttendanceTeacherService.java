@@ -45,7 +45,7 @@ public class AttendanceTeacherService {
 
         // WebSocket Broadcast
         messagingTemplate.convertAndSend("/topic/attendance",
-            new AttendanceService.AttendanceUpdateMessage("TEACHER", teacher.getId(), teacher.getName(), status.name(), attendanceTeacher.getUpdatedAt()));
+            new AttendanceService.AttendanceUpdateMessage("TEACHER", teacher.getId(), teacher.getName(), status.name(), attendanceTeacher.getUpdatedAt(), null, date));
     }
 
     // 선생님 본인 출석 상태 조회

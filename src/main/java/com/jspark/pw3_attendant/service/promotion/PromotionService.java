@@ -30,9 +30,9 @@ public class PromotionService {
                     .orElseThrow(() -> new IllegalArgumentException("Target class room not found")));
                 newStudentClass.setSchoolYear(request.getToYear());
 
-                // Avoid creating duplicates
-                if (!studentClassRepository.existsByStudentAndClassRoomAndSchoolYear(
-                    newStudentClass.getStudent(), newStudentClass.getClassRoom(), newStudentClass.getSchoolYear())) {
+                // 한 학생은 학년도당 한 반에만 속하므로 이미 배정된 학생은 건너뛴다
+                if (!studentClassRepository.existsByStudentAndSchoolYear(
+                    newStudentClass.getStudent(), newStudentClass.getSchoolYear())) {
                     studentClassRepository.save(newStudentClass);
                 }
             }

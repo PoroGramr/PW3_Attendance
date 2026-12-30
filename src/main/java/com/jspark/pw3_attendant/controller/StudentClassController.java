@@ -11,8 +11,10 @@ import com.jspark.pw3_attendant.service.StudentClass.dto.StudentSummaryResponse;
 import com.jspark.pw3_attendant.service.promotion.PromotionService;
 import com.jspark.pw3_attendant.service.promotion.dto.PromotionRequestDto;
 import io.swagger.v3.oas.annotations.Operation;
+import java.time.LocalDate;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -31,6 +33,12 @@ public class StudentClassController {
         return StudentClassResponse.from(studentClass);
     }
 
+    @PutMapping
+    @Operation(summary = "특정 학년도 학생의 반 변경 (출석 기록 유지)")
+    public StudentClassResponse changeClassRoom(@RequestBody StudentClassRequest request) {
+        return StudentClassResponse.from(studentClassService.changeClassRoom(request));
+    }
+
     @PostMapping("/promote")
     @Operation(summary = "학생들 일괄 진급 처리")
     public ResponseEntity<Void> promoteStudents(@RequestBody PromotionRequestDto request) {
@@ -42,25 +50,30 @@ public class StudentClassController {
     @Operation(summary = "특정 학년도에 특정 반의 학생 리스트 조회")
     public List<StudentSummaryResponse> getStudentsByClassRoomAndYear(
         @PathVariable Long classRoomId,
-        @RequestParam Integer schoolYear
+        @RequestParam Integer schoolYear,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date
     ) {
-        return studentClassService.findStudentsByClassRoomAndYear(classRoomId, schoolYear);
+        return studentClassService.findStudentsByClassRoomAndYear(classRoomId, schoolYear, date);
     }
 
 
     @Operation(summary = "특정 학년도에 존재하는 반 + 학생들 리스트")
     @GetMapping("/school-year/{schoolYear}")
-    public List<ClassRoomIdStudentsResponse> getStudentsGroupedByClassRoom(@PathVariable Integer schoolYear) {
-        return studentClassService.findAllStudentsGroupedByClassRoom(schoolYear);
+    public List<ClassRoomIdStudentsResponse> getStudentsGroupedByClassRoom(
+        @PathVariable Integer schoolYear,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date
+    ) {
+        return studentClassService.findAllStudentsGroupedByClassRoom(schoolYear, date);
     }
 
     @GetMapping("/class/{classRoomId}/year/{schoolYear}")
     @Operation(summary = "해당 학년도 존재하는 특정 반 학생들 리스트")
     public ResponseEntity<List<StudentResponse>> getStudentsByClassAndYear(
         @PathVariable Long classRoomId,
-        @PathVariable Integer schoolYear
+        @PathVariable Integer schoolYear,
+        @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date
     ) {
-        List<StudentResponse> students = studentClassService.findStudentsByClassAndYear(classRoomId, schoolYear);
+        List<StudentResponse> students = studentClassService.findStudentsByClassAndYear(classRoomId, schoolYear, date);
         return ResponseEntity.ok(students);
     }
 

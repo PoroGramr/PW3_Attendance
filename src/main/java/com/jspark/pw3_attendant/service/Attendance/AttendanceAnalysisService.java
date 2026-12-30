@@ -82,7 +82,7 @@ public class AttendanceAnalysisService {
                                                 tc -> tc.getTeacher().getName(),
                                                 (existing, replacement) -> existing));
 
-                Map<String, Long> attendedCountByClassRoomAndDate = getAttendedCountByClassRoomAndDate(
+                Map<LocalDate, Set<Long>> attendedIdsByDate = getAttendedStudentClassIdsByDate(
                                 targetMonth.atDay(1),
                                 targetMonth.atEndOfMonth(),
                                 schoolYear);
@@ -94,7 +94,6 @@ public class AttendanceAnalysisService {
                                 .map(entry -> {
                                         Long classRoomId = entry.getKey();
                                         List<StudentClass> classStudents = entry.getValue();
-                                        int totalStudents = classStudents.size();
                                         String className = classStudents.get(0).getClassRoom().getName();
                                         String teacherName = teacherNameByClassRoomId.getOrDefault(
                                                         classRoomId,
@@ -102,13 +101,12 @@ public class AttendanceAnalysisService {
 
                                         List<WeeklyClassAttendanceDto> weeklyStats = sundays.stream()
                                                         .map(sunday -> {
-                                                                int attendedCount = attendedCountByClassRoomAndDate
-                                                                                .getOrDefault(
-                                                                                                buildAttendanceKey(
-                                                                                                                classRoomId,
-                                                                                                                sunday),
-                                                                                                0L)
-                                                                                .intValue();
+                                                                Set<Long> attendedIds = attendedIdsByDate
+                                                                                .getOrDefault(sunday, Set.of());
+                                                                int attendedCount = countAttended(classStudents,
+                                                                                attendedIds);
+                                                                int totalStudents = countRoster(classStudents, sunday,
+                                                                                attendedIds);
                                                                 return WeeklyClassAttendanceDto.builder()
                                                                                 .date(sunday)
                                                                                 .totalStudents(totalStudents)
@@ -144,7 +142,8 @@ public class AttendanceAnalysisService {
                                                         .classRoomId(classRoomId)
                                                         .className(className)
                                                         .teacherName(teacherName)
-                                                        .totalStudents(totalStudents)
+                                                        .totalStudents(countRoster(classStudents,
+                                                                        targetMonth.atEndOfMonth(), Set.of()))
                                                         .averageAttendedCount(averageAttendedCount)
                                                         .attendanceRate(attendanceRate)
                                                         .previousMonthAttendanceRate(previousRate)
@@ -589,21 +588,31 @@ public class AttendanceAnalysisService {
                 return LocalDate.now().getYear();
         }
 
-        private Map<String, Long> getAttendedCountByClassRoomAndDate(LocalDate startDate, LocalDate endDate,
+        private Map<LocalDate, Set<Long>> getAttendedStudentClassIdsByDate(LocalDate startDate, LocalDate endDate,
                         int schoolYear) {
-                List<Attendance> attendances = attendanceRepository
+                return attendanceRepository
                                 .findByDateBetweenAndSchoolYearAndStatusInWithStudentClass(
-                                startDate,
-                                endDate,
-                                schoolYear,
-                                List.of(Attendance.AttendanceStatus.ATTEND, Attendance.AttendanceStatus.LATE));
-
-                return attendances.stream()
+                                                startDate,
+                                                endDate,
+                                                schoolYear,
+                                                List.of(Attendance.AttendanceStatus.ATTEND,
+                                                                Attendance.AttendanceStatus.LATE))
+                                .stream()
                                 .collect(Collectors.groupingBy(
-                                                attendance -> buildAttendanceKey(
-                                                                attendance.getStudentClass().getClassRoom().getId(),
-                                                                attendance.getDate()),
-                                                Collectors.counting()));
+                                                Attendance::getDate,
+                                                Collectors.mapping(att -> att.getStudentClass().getId(),
+                                                                Collectors.toSet())));
+        }
+
+        private int countAttended(List<StudentClass> classStudents, Set<Long> attendedIds) {
+                return (int) classStudents.stream().filter(sc -> attendedIds.contains(sc.getId())).count();
+        }
+
+        /** 그날까지 등록했거나 그날 출석한 학생 수 */
+        private int countRoster(List<StudentClass> classStudents, LocalDate date, Set<Long> attendedIds) {
+                return (int) classStudents.stream()
+                                .filter(sc -> sc.getStudent().isRegisteredOn(date) || attendedIds.contains(sc.getId()))
+                                .count();
         }
 
         private Map<Long, Double> getPreviousMonthRateByClassRoomId(YearMonth previousMonth, int schoolYear) {
@@ -613,38 +622,30 @@ public class AttendanceAnalysisService {
                 }
 
                 List<StudentClass> studentClasses = studentClassRepository.findAllBySchoolYear(schoolYear);
-                Map<Long, Long> totalStudentsByClassRoomId = studentClasses.stream()
+                Map<Long, List<StudentClass>> studentsByClassRoomId = studentClasses.stream()
                                 .collect(Collectors.groupingBy(
-                                                sc -> sc.getClassRoom().getId(),
-                                                Collectors.counting()));
+                                                sc -> sc.getClassRoom().getId()));
 
-                Map<String, Long> attendedCountByClassRoomAndDate = getAttendedCountByClassRoomAndDate(
+                Map<LocalDate, Set<Long>> attendedIdsByDate = getAttendedStudentClassIdsByDate(
                                 previousMonth.atDay(1),
                                 previousMonth.atEndOfMonth(),
                                 schoolYear);
 
-                return totalStudentsByClassRoomId.entrySet().stream()
+                return studentsByClassRoomId.entrySet().stream()
                                 .collect(Collectors.toMap(
                                                 Map.Entry::getKey,
-                                                entry -> {
-                                                        Long classRoomId = entry.getKey();
-                                                        long totalStudents = entry.getValue();
-                                                        return roundRate(previousSundays.stream()
-                                                                        .mapToDouble(sunday -> {
-                                                                                long attendedCount = attendedCountByClassRoomAndDate
-                                                                                                .getOrDefault(
-                                                                                                                buildAttendanceKey(
-                                                                                                                                classRoomId,
-                                                                                                                                sunday),
-                                                                                                                0L);
-                                                                                return totalStudents > 0
-                                                                                                ? attendedCount * 100.0
-                                                                                                                / totalStudents
-                                                                                                : 0.0;
-                                                                        })
-                                                                        .average()
-                                                                        .orElse(0.0));
-                                                }));
+                                                entry -> roundRate(previousSundays.stream()
+                                                                .mapToDouble(sunday -> {
+                                                                        Set<Long> attendedIds = attendedIdsByDate
+                                                                                        .getOrDefault(sunday, Set.of());
+                                                                        int total = countRoster(entry.getValue(),
+                                                                                        sunday, attendedIds);
+                                                                        return total > 0 ? countAttended(
+                                                                                        entry.getValue(), attendedIds)
+                                                                                        * 100.0 / total : 0.0;
+                                                                })
+                                                                .average()
+                                                                .orElse(0.0))));
         }
 
         private List<LocalDate> getSundaysInMonth(YearMonth yearMonth) {
@@ -657,10 +658,6 @@ public class AttendanceAnalysisService {
                         date = date.plusDays(1);
                 }
                 return sundays;
-        }
-
-        private String buildAttendanceKey(Long classRoomId, LocalDate date) {
-                return classRoomId + "_" + date;
         }
 
         private String resolveClassStatus(double attendanceRate, double weakClassThreshold, Double monthOverMonthChange) {

@@ -15,6 +15,7 @@ import java.time.LocalDate;
 @AllArgsConstructor
 public class AttendanceResponse {
     private Long studentClassId;
+    private Long studentId;
     @JsonSerialize(using = LocalDateSerializer.class)
     @JsonDeserialize(using = LocalDateDeserializer.class)
     @JsonFormat(pattern = "yyyy-MM-dd")
@@ -24,6 +25,7 @@ public class AttendanceResponse {
     public static AttendanceResponse from(Attendance attendance) {
         return new AttendanceResponse(
             attendance.getStudentClass().getId(),
+            attendance.getStudentClass().getStudent().getId(),
             attendance.getDate(),
             attendance.getStatus().name()
         );

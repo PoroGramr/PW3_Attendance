@@ -1,5 +1,6 @@
 package com.jspark.pw3_attendant.service.Attendance;
 
+import com.jspark.pw3_attendant.common.exception.ApiException;
 import com.jspark.pw3_attendant.domain.Attendance.Attendance;
 import com.jspark.pw3_attendant.domain.Attendance.Attendance.AttendanceStatus;
 import com.jspark.pw3_attendant.domain.Attendance.AttendanceTeacher;
@@ -23,6 +24,7 @@ import com.jspark.pw3_attendant.service.Attendance.dto.*;
 import java.util.*;
 import java.util.stream.Collectors;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpStatus;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -104,6 +106,8 @@ public class AttendanceService {
                                                         Collections.emptyList());
 
                                         List<StudentAttendanceDetail> studentDetails = studentClasses.stream()
+                                                        .filter(sc -> sc.isOnRoster(date,
+                                                                        attendanceByStudentClassId.get(sc.getId())))
                                                         .map(sc -> {
                                                                 Attendance attendance = attendanceByStudentClassId
                                                                                 .get(sc.getId());
@@ -186,7 +190,7 @@ public class AttendanceService {
                 }
 
                 // 3. Find a valid StudentClass for the student for the current year
-                int schoolYear = java.time.LocalDate.now().getYear(); // TODO: Refine school year logic
+                int schoolYear = java.time.LocalDate.now().getYear();
                 StudentClass studentClass = studentClassRepository.findByStudentIdAndSchoolYear(studentId, schoolYear)
                                 .orElseThrow(() -> new IllegalArgumentException("해당 학생은 금년에 등록된 반이 없습니다."));
 
@@ -202,7 +206,7 @@ public class AttendanceService {
                 System.out.println("DEBUG: Broadcasting Student Attendance Update for " + studentQr.getStudent().getName());
                 messagingTemplate.convertAndSend("/topic/attendance",
                                 new AttendanceUpdateMessage("STUDENT", studentClass.getId(), studentQr.getStudent().getName(),
-                                                attendance.getStatus().name(), attendance.getUpdatedAt()));
+                                                attendance.getStatus().name(), attendance.getUpdatedAt(), studentId, attendance.getDate()));
 
                 return new ScanResponseDto(created ? "SUCCESS" : "DUPLICATE", studentQr.getStudent(), attendance);
         }
@@ -221,7 +225,7 @@ public class AttendanceService {
                         System.out.println("DEBUG: Broadcasting Student Attendance Update (Update) for " + sc.getStudent().getName());
                         messagingTemplate.convertAndSend("/topic/attendance",
                                         new AttendanceUpdateMessage("STUDENT", sc.getId(), sc.getStudent().getName(), status.name(),
-                                                        opt.get().getUpdatedAt()));
+                                                        opt.get().getUpdatedAt(), sc.getStudent().getId(), date));
 
                         return false; // 수정
                 }
@@ -237,9 +241,23 @@ public class AttendanceService {
                 System.out.println("DEBUG: Broadcasting Student Attendance Update (New) for " + sc.getStudent().getName());
                 messagingTemplate.convertAndSend("/topic/attendance",
                                 new AttendanceUpdateMessage("STUDENT", sc.getId(), sc.getStudent().getName(), status.name(),
-                                                att.getUpdatedAt()));
+                                                att.getUpdatedAt(), sc.getStudent().getId(), date));
 
                 return true; // 생성
+        }
+
+        /** 학생 기준 출석 저장. 학년도로 배정된 반을 서버가 찾는다. */
+        @Transactional
+        public boolean upsertAttendanceByStudent(Long studentId, Integer schoolYear, LocalDate date,
+                        AttendanceStatus status) {
+                StudentClass studentClass = studentClassRepository.findByStudentIdAndSchoolYear(studentId, schoolYear)
+                                .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "STUDENT_CLASS_NOT_FOUND",
+                                                "해당 학년도에 배정된 반이 없는 학생입니다."));
+                return upsertAttendance(studentClass.getId(), date, status);
+        }
+
+        public List<Attendance> findByStudent(Long studentId) {
+                return attendanceRepository.findAllByStudentClass_Student_IdOrderByDateAsc(studentId);
         }
 
         public List<Attendance> findByStudentClass(Long studentClassId) {
@@ -259,6 +277,7 @@ public class AttendanceService {
                                 .collect(Collectors.toMap(att -> att.getStudentClass().getId(), att -> att));
 
                 return studentClasses.stream()
+                                .filter(sc -> sc.isOnRoster(date, attendanceByStudentClassId.get(sc.getId())))
                                 .map(sc -> {
                                         String status = Optional.ofNullable(attendanceByStudentClassId.get(sc.getId()))
                                                         .map(a -> a.getStatus().name())
@@ -283,6 +302,7 @@ public class AttendanceService {
 
                 // 3) 각 학생반마다 date 기준 출석 조회 & DTO 변환
                 return all.stream()
+                                .filter(sc -> sc.isOnRoster(date, attendanceByStudentClassId.get(sc.getId())))
                                 .map(sc -> {
                                         String status = Optional.ofNullable(attendanceByStudentClassId.get(sc.getId()))
                                                         .map(a -> a.getStatus().name())
@@ -302,10 +322,8 @@ public class AttendanceService {
         public List<StudentAttendanceResponse> findStudentAttendancesByClassAndDate(
                         Long classRoomId,
                         LocalDate date) {
-                // 1) date 기준 학년도 계산 (3월 시작 가정)
-                int schoolYear = date.getMonthValue() >= 3
-                                ? date.getYear()
-                                : date.getYear() - 1;
+                // 1) 학년도는 1월에 시작하므로 날짜의 연도와 같다
+                int schoolYear = date.getYear();
 
                 // 2) 해당 학년도, 해당 반에 속한 studentClass 모두 조회
                 List<StudentClass> scList = studentClassRepository.findAllByClassRoom_IdAndSchoolYear(classRoomId,
@@ -318,6 +336,7 @@ public class AttendanceService {
 
                 // 4) 각 studentClass별로 attendance 조회 후 DTO 변환
                 return scList.stream()
+                                .filter(sc -> sc.isOnRoster(date, attendanceByStudentClassId.get(sc.getId())))
                                 .map(sc -> {
                                         String status = Optional.ofNullable(attendanceByStudentClassId.get(sc.getId()))
                                                         .map(a -> a.getStatus().name())
@@ -332,7 +351,6 @@ public class AttendanceService {
 
         public List<SundayAttendanceSummaryResponse> getSundayAttendanceSummary() {
                 List<LocalDate> sundays = attendanceRepository.findDistinctSundays();
-                long totalStudentCount = studentRepository.count();
 
                 return sundays.stream()
                                 .map(sunday -> {
@@ -341,7 +359,7 @@ public class AttendanceService {
                                         attendedCount += attendanceRepository.countByDateAndStatus(sunday,
                                                         AttendanceStatus.LATE);
                                         return new SundayAttendanceSummaryResponse(sunday, attendedCount,
-                                                        totalStudentCount);
+                                                        studentRepository.countRosterOn(sunday));
                                 })
                                 .collect(Collectors.toList());
         }
@@ -353,12 +371,11 @@ public class AttendanceService {
                 return sundays.stream()
                                 .map(sunday -> {
                                         // 2. For each Sunday, calculate schoolYear
-                                        int schoolYear = sunday.getMonthValue() >= 3 ? sunday.getYear()
-                                                        : sunday.getYear() - 1;
+                                        int schoolYear = sunday.getYear();
 
                                         // 3. Get total students in the class for that school year
                                         long totalCount = studentClassRepository
-                                                        .countByClassRoomIdAndSchoolYear(classRoomId, schoolYear);
+                                                        .countRosterByClassRoom(classRoomId, schoolYear, sunday);
 
                                         // 4. Get attended students
                                         long attendedCount = attendanceRepository
@@ -407,6 +424,8 @@ public class AttendanceService {
                                         // 6. 학생별 출석 상태를 가져옵니다.
                                         List<StudentAttendanceStatusDto> studentAttendanceStatuses = studentsInClass
                                                         .stream()
+                                                        .filter(sc -> sc.isOnRoster(date,
+                                                                        attendanceByStudentClassId.get(sc.getId())))
                                                         .map(sc -> {
                                                                 AttendanceStatus status = Optional
                                                                                 .ofNullable(attendanceByStudentClassId
@@ -419,6 +438,7 @@ public class AttendanceService {
 
                                                                 return new StudentAttendanceStatusDto(
                                                                                 sc.getId(),
+                                                                                sc.getStudent().getId(),
                                                                                 sc.getStudent().getName(),
                                                                                 status);
                                                         })
@@ -458,18 +478,9 @@ public class AttendanceService {
                         return Collections.emptyList();
                 }
 
-                // 2. 학년도 목록 계산 (1~2월도 현재 연도 학년도로 처리)
-                Set<Integer> schoolYears = recentSundays.stream()
-                                .map(sunday -> sunday.getYear())
-                                .collect(Collectors.toSet());
-
                 // 3. 한 번에 모든 출석 데이터 조회 (1번의 쿼리)
                 List<AttendanceRepository.GradeAttendanceProjection> attendanceStats = attendanceRepository
                                 .findGradeAttendanceStats(recentSundays);
-
-                // 4. 한 번에 모든 학생 수 조회 (1번의 쿼리)
-                List<StudentClassRepository.GradeStudentCountProjection> studentCounts = studentClassRepository
-                                .findGradeStudentCounts(new ArrayList<>(schoolYears));
 
                 // 5. Map으로 변환하여 빠른 조회
                 Map<String, Long> attendanceMap = attendanceStats.stream()
@@ -479,12 +490,15 @@ public class AttendanceService {
                                                                 stat.getSchoolYear()),
                                                 AttendanceRepository.GradeAttendanceProjection::getAttendedCount));
 
-                Map<String, Long> studentCountMap = studentCounts.stream()
-                                .collect(Collectors.toMap(
-                                                count -> String.format("%s_%d_%d",
-                                                                count.getSchoolType(), count.getGrade(),
-                                                                count.getSchoolYear()),
-                                                StudentClassRepository.GradeStudentCountProjection::getTotalCount));
+                // 4. 일요일별 명단 기준 학생 수 조회 (1~2월도 현재 연도 학년도로 처리)
+                Map<String, Long> studentCountMap = new HashMap<>();
+                for (LocalDate sunday : recentSundays) {
+                        studentClassRepository.findGradeStudentCountsOn(sunday.getYear(), sunday)
+                                        .forEach(count -> studentCountMap.put(
+                                                        String.format("%s_%d_%s", count.getSchoolType(),
+                                                                        count.getGrade(), sunday),
+                                                        count.getTotalCount()));
+                }
 
                 // 6. 모든 학년 조합 생성 (중1, 중2, 중3, 고1, 고2, 고3)
                 List<GradeInfo> allGrades = Arrays.asList(
@@ -495,7 +509,7 @@ public class AttendanceService {
                                 new GradeInfo(ClassRoom.SchoolType.HIGH, 2),
                                 new GradeInfo(ClassRoom.SchoolType.HIGH, 3));
 
-                // 7. 각 학년별로 일요일 통계 계산 (추가 쿼리 없음!)
+                // 7. 각 학년별로 일요일 통계 계산
                 return allGrades.stream()
                                 .map(gradeInfo -> {
                                         List<SundayStatDto> sundayStats = recentSundays.stream()
@@ -506,9 +520,9 @@ public class AttendanceService {
                                                                 String attendanceKey = String.format("%s_%d_%s_%d",
                                                                                 gradeInfo.schoolType, gradeInfo.grade,
                                                                                 sunday, schoolYear);
-                                                                String studentCountKey = String.format("%s_%d_%d",
+                                                                String studentCountKey = String.format("%s_%d_%s",
                                                                                 gradeInfo.schoolType, gradeInfo.grade,
-                                                                                schoolYear);
+                                                                                sunday);
 
                                                                 long attendedCount = attendanceMap
                                                                                 .getOrDefault(attendanceKey, 0L);
@@ -559,5 +573,8 @@ public class AttendanceService {
                 private String status;
                 @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd'T'HH:mm:ss.SSS")
                 private java.time.LocalDateTime timestamp;
+                private Long studentId; // 학생/학부모 메시지에만 존재, 교사는 null
+                @com.fasterxml.jackson.annotation.JsonFormat(shape = com.fasterxml.jackson.annotation.JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd")
+                private LocalDate date; // 출석 대상 날짜 (저장 시각이 아님)
         }
 }

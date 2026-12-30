@@ -37,6 +37,7 @@ public class StudentService {
                 student.setSex(request.getSex());
                 student.setSchool(request.getSchool());
                 student.setMemo(request.getMemo());
+                student.setRegisteredAt(request.getRegisteredAt() != null ? request.getRegisteredAt() : LocalDate.now());
                 return studentRepository.save(student);
 
         }
@@ -53,6 +54,9 @@ public class StudentService {
                 student.setSex(request.getSex());
                 student.setSchool(request.getSchool());
                 student.setMemo(request.getMemo());
+                if (request.getRegisteredAt() != null) {
+                        student.setRegisteredAt(request.getRegisteredAt());
+                }
 
                 Student updatedStudent = studentRepository.save(student);
 

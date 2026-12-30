@@ -241,6 +241,8 @@ http://localhost:8080/swagger-ui/index.html
 | `GET` | `/api/attendances/summary/sundays` | 일요일별 전체 출석 요약 |
 | `GET` | `/api/attendances/summary/grades/sundays` | 학년별 최근 1달 일요일 출석 요약 |
 | `PUT` | `/api/attendances/{studentClassId}/{date}` | 출석 데이터 생성/수정 |
+| `PUT` | `/api/attendances/students/{studentId}/{date}?schoolYear=` | 학생 ID 기준 출석 생성/수정 |
+| `GET` | `/api/attendances/students/{studentId}` | 학생 ID 기준 전체 출석 조회 |
 | `POST` | `/api/attendances/scan` | QR 코드 스캔 출석 처리 |
 | `GET` | `/api/attendances/year/{schoolYear}/date/{date}` | 특정 학년도/일자 전체 출석 조회 |
 | `GET` | `/api/attendances/classrooms/{classRoomId}/date/{date}` | 특정 반/일자 출석 조회 |

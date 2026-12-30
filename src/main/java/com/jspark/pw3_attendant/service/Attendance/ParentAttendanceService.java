@@ -57,7 +57,7 @@ public class ParentAttendanceService {
                 messagingTemplate.convertAndSend("/topic/attendance",
                                 new AttendanceService.AttendanceUpdateMessage("PARENT", student.getId(), student.getName(),
                                                 "F:" + fatherStatus.name() + "/M:" + motherStatus.name(),
-                                                java.time.LocalDateTime.now()));
+                                                java.time.LocalDateTime.now(), student.getId(), date));
 
                 return created;
         }
@@ -89,7 +89,7 @@ public class ParentAttendanceService {
                 // WebSocket Broadcast
                 messagingTemplate.convertAndSend("/topic/attendance",
                                 new AttendanceService.AttendanceUpdateMessage("PARENT_FATHER", student.getId(), student.getName(),
-                                                status.name(), java.time.LocalDateTime.now()));
+                                                status.name(), java.time.LocalDateTime.now(), student.getId(), date));
 
                 return created;
         }
@@ -121,7 +121,7 @@ public class ParentAttendanceService {
                 // WebSocket Broadcast
                 messagingTemplate.convertAndSend("/topic/attendance",
                                 new AttendanceService.AttendanceUpdateMessage("PARENT_MOTHER", student.getId(), student.getName(),
-                                                status.name(), java.time.LocalDateTime.now()));
+                                                status.name(), java.time.LocalDateTime.now(), student.getId(), date));
 
                 return created;
         }

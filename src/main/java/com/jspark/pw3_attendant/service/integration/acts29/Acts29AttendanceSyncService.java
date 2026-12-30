@@ -463,7 +463,7 @@ public class Acts29AttendanceSyncService {
     }
 
     private int schoolYearFor(LocalDate date) {
-        return date.getMonthValue() >= 3 ? date.getYear() : date.getYear() - 1;
+        return date.getYear(); // 학년도는 1월에 시작한다
     }
 
     private record LocalAttendance(

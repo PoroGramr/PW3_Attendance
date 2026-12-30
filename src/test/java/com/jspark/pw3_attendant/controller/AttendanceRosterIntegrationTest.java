@@ -1,0 +1,291 @@
+package com.jspark.pw3_attendant.controller;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.jspark.pw3_attendant.domain.Attendance.Attendance;
+import com.jspark.pw3_attendant.domain.Attendance.Attendance.AttendanceStatus;
+import com.jspark.pw3_attendant.domain.ClassRoom.ClassRoom;
+import com.jspark.pw3_attendant.domain.Student.Student;
+import com.jspark.pw3_attendant.domain.StudentClass.StudentClass;
+import com.jspark.pw3_attendant.repository.Student.StudentRepository;
+import com.jspark.pw3_attendant.repository.StudentClass.StudentClassRepository;
+import com.jspark.pw3_attendant.service.Attendance.AttendanceAnalysisService;
+import com.jspark.pw3_attendant.service.Attendance.AttendanceService;
+import com.jspark.pw3_attendant.service.Attendance.AttendanceService.AttendanceUpdateMessage;
+import jakarta.persistence.EntityManager;
+import java.time.LocalDate;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.http.MediaType;
+import org.springframework.messaging.simp.SimpMessagingTemplate;
+import org.springframework.security.test.context.support.WithMockUser;
+import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.transaction.annotation.Transactional;
+
+@SpringBootTest
+@AutoConfigureMockMvc
+@Transactional
+@WithMockUser(roles = "ADMIN")
+class AttendanceRosterIntegrationTest {
+
+    private static final LocalDate BEFORE = LocalDate.of(2026, 3, 8); // 일요일
+    private static final LocalDate AFTER = LocalDate.of(2026, 4, 5);  // 일요일, 신규 학생 등록일
+
+    @Autowired private MockMvc mockMvc;
+    @Autowired private EntityManager em;
+    @Autowired private ObjectMapper objectMapper;
+    @Autowired private StudentRepository studentRepository;
+    @Autowired private StudentClassRepository studentClassRepository;
+    @Autowired private AttendanceAnalysisService analysisService;
+    @Autowired private AttendanceService attendanceService;
+    @MockBean private SimpMessagingTemplate messagingTemplate;
+
+    private ClassRoom room;
+    private ClassRoom otherRoom;
+    private StudentClass oldStudent;
+    private StudentClass newStudent;
+
+    @BeforeEach
+    void setUp() {
+        room = classRoom(1);
+        otherRoom = classRoom(2);
+        oldStudent = assign("기존학생", LocalDate.of(2026, 1, 1), room);
+        newStudent = assign("신규학생", AFTER, room);
+        em.flush();
+        em.clear();
+    }
+
+    @Test
+    @DisplayName("명단 API는 등록일 이후 날짜에만 학생을 포함하고 date가 없으면 전체를 반환한다")
+    void rosterByDate() throws Exception {
+        String grouped = "/api/student-classes/school-year/2026";
+        expectSize(grouped + "?date=" + BEFORE, "$[0].students.length()", 1);
+        expectSize(grouped + "?date=" + AFTER, "$[0].students.length()", 2);
+        expectSize(grouped, "$[0].students.length()", 2);
+
+        String single = "/api/student-classes/classroom/" + room.getId() + "?schoolYear=2026";
+        expectSize(single + "&date=" + BEFORE, "$.length()", 1);
+        expectSize(single, "$.length()", 2);
+
+        String detail = "/api/student-classes/class/" + room.getId() + "/year/2026";
+        expectSize(detail + "?date=" + BEFORE, "$.length()", 1);
+        expectSize(detail, "$.length()", 2);
+    }
+
+    @Test
+    @DisplayName("명단이 비는 날짜에도 반은 응답에 남는다")
+    void emptyRosterKeepsClassRoom() throws Exception {
+        expectSize("/api/student-classes/school-year/2026?date=2025-12-28", "$.length()", 1);
+        expectSize("/api/student-classes/school-year/2026?date=2025-12-28", "$[0].students.length()", 0);
+    }
+
+    @Test
+    @DisplayName("날짜별 출석 조회는 모두 같은 명단을 사용한다")
+    void attendanceQueriesUseRoster() throws Exception {
+        expectSize("/api/attendances/year/2026/date/" + BEFORE, "$.length()", 1);
+        expectSize("/api/attendances/class/" + room.getId() + "/year/2026/date/" + BEFORE, "$.length()", 1);
+        expectSize("/api/attendances/classrooms/" + room.getId() + "/date/" + BEFORE, "$.length()", 1);
+        expectSize("/api/attendances/classrooms/" + room.getId() + "/date/" + AFTER, "$.length()", 2);
+        mockMvc.perform(get("/api/attendances/classes/year/2026/date/" + BEFORE))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].students.length()").value(1))
+                .andExpect(jsonPath("$[0].students[0].studentClassId").value(oldStudent.getId()))
+                .andExpect(jsonPath("$[0].students[0].studentId").value(oldStudent.getStudent().getId()));
+        String summary = mockMvc.perform(get("/api/attendances/summary-by-date")
+                        .param("date", BEFORE.toString()).param("schoolYear", "2026"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        assertThat(summary).contains("\"studentId\":" + oldStudent.getStudent().getId() + ",")
+                .doesNotContain("\"studentId\":" + newStudent.getStudent().getId() + ",");
+    }
+
+    @Test
+    @DisplayName("등록 전이라도 그날 출석했으면 포함하고, 미체크 기록만 있으면 제외한다")
+    void attendanceBeforeRegistration() throws Exception {
+        Attendance attendance = attend(newStudent, BEFORE, AttendanceStatus.ATTEND);
+        expectSize("/api/student-classes/school-year/2026?date=" + BEFORE, "$[0].students.length()", 2);
+        expectSize("/api/attendances/year/2026/date/" + BEFORE, "$.length()", 2);
+        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, BEFORE)).isEqualTo(2);
+
+        em.find(Attendance.class, attendance.getId()).setStatus(AttendanceStatus.UNCHECKED);
+        em.flush();
+        expectSize("/api/student-classes/school-year/2026?date=" + BEFORE, "$[0].students.length()", 1);
+        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, BEFORE)).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("통계의 전체 인원도 날짜별 명단 기준이다")
+    void totalsUseRoster() {
+        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, BEFORE)).isEqualTo(1);
+        assertThat(studentClassRepository.countRosterByClassRoom(room.getId(), 2026, AFTER)).isEqualTo(2);
+        assertThat(studentClassRepository.findGradeStudentCountsOn(2026, BEFORE))
+                .singleElement().satisfies(c -> assertThat(c.getTotalCount()).isEqualTo(1));
+        assertThat(studentRepository.countRosterOn(AFTER) - studentRepository.countRosterOn(BEFORE)).isEqualTo(1);
+
+        attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
+        var report = analysisService.getMonthlyClassAttendanceReport(2026, 3, 2026, 50).getClasses().get(0);
+        assertThat(report.getTotalStudents()).isEqualTo(1);
+        assertThat(report.getWeeklyStats().get(1).getAttendanceRate()).isEqualTo(100.0);
+        assertThat(report.getAttendanceRate()).isEqualTo(20.0); // 3월 일요일 5번 중 1번 출석
+
+        var april = analysisService.getMonthlyClassAttendanceReport(2026, 4, 2026, 50).getClasses().get(0);
+        assertThat(april.getTotalStudents()).isEqualTo(2);
+        assertThat(april.getPreviousMonthAttendanceRate()).isEqualTo(20.0);
+    }
+
+    @Test
+    @DisplayName("일요일 요약 통계의 날짜별 전체 인원에서 등록 전 학생이 빠진다")
+    void sundaySummariesUseRoster() throws Exception {
+        attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
+        attend(oldStudent, AFTER, AttendanceStatus.ATTEND);
+        // 최신순: [0]=AFTER, [1]=BEFORE
+        mockMvc.perform(get("/api/attendances/classrooms/" + room.getId() + "/sundays/summary"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$[0].totalCount").value(2))
+                .andExpect(jsonPath("$[1].totalCount").value(1));
+        var sundays = attendanceService.getSundayAttendanceSummary();
+        assertThat(sundays.get(0).getTotalCount() - sundays.get(1).getTotalCount()).isEqualTo(1);
+        JsonNode grade = objectMapper.valueToTree(attendanceService.getGradeSundayAttendanceSummary()).get(0);
+        assertThat(grade.findValuesAsText("totalCount")).containsExactlyInAnyOrder("1", "2");
+        assertThat(grade.findValuesAsText("attendanceRate")).containsExactlyInAnyOrder("100.0", "50.0");
+    }
+
+    @Test
+    @DisplayName("1~2월 날짜도 그해 학년도의 반으로 조회한다")
+    void schoolYearStartsInJanuary() throws Exception {
+        LocalDate january = LocalDate.of(2026, 1, 4);
+        attend(oldStudent, january, AttendanceStatus.ATTEND);
+        expectSize("/api/attendances/classrooms/" + room.getId() + "/date/" + january, "$.length()", 1);
+        expectSize("/api/attendances/classrooms/" + room.getId() + "/sundays/summary", "$[0].totalCount", 1);
+    }
+
+    @Test
+    @DisplayName("registered_at이 없는 학생은 생성일을 등록일로 본다")
+    void fallsBackToCreatedAt() {
+        long today = studentRepository.countRosterOn(LocalDate.now());
+        long yesterday = studentRepository.countRosterOn(LocalDate.now().minusDays(1));
+        assign("등록일없음", null, room);
+        em.flush();
+        assertThat(studentRepository.countRosterOn(LocalDate.now())).isEqualTo(today + 1);
+        assertThat(studentRepository.countRosterOn(LocalDate.now().minusDays(1))).isEqualTo(yesterday);
+    }
+
+    @Test
+    @DisplayName("studentId로 출석을 저장, 수정, 조회하고 메시지에 날짜와 studentId를 담는다")
+    void markByStudentId() throws Exception {
+        Long studentId = oldStudent.getStudent().getId();
+        String url = "/api/attendances/students/" + studentId;
+        mark(url + "/" + BEFORE + "?schoolYear=2026", "ATTEND").andExpect(status().isCreated());
+        mark(url + "/" + BEFORE + "?schoolYear=2026", "LATE").andExpect(status().isOk());
+
+        mockMvc.perform(get(url)).andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].studentId").value(studentId))
+                .andExpect(jsonPath("$[0].studentClassId").value(oldStudent.getId()))
+                .andExpect(jsonPath("$[0].date").value(BEFORE.toString()))
+                .andExpect(jsonPath("$[0].status").value("LATE"));
+
+        ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
+        verify(messagingTemplate, org.mockito.Mockito.times(2))
+                .convertAndSend(eq("/topic/attendance"), captor.capture());
+        AttendanceUpdateMessage message = (AttendanceUpdateMessage) captor.getValue();
+        assertThat(message.getId()).isEqualTo(oldStudent.getId());
+        JsonNode json = objectMapper.valueToTree(message);
+        assertThat(json.get("studentId").asLong()).isEqualTo(studentId);
+        assertThat(json.get("date").asText()).isEqualTo(BEFORE.toString());
+
+        mark(url + "/" + BEFORE + "?schoolYear=2030", "ATTEND").andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.code").value("STUDENT_CLASS_NOT_FOUND"));
+    }
+
+    @Test
+    @DisplayName("같은 학년도 중복 배정은 409이고, 반 변경은 studentClassId와 출석을 유지한다")
+    void duplicateAssignmentAndChange() throws Exception {
+        attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
+        Long studentId = oldStudent.getStudent().getId();
+        String body = """
+                {"studentId":%d,"classRoomId":%d,"schoolYear":2026}""".formatted(studentId, otherRoom.getId());
+        mockMvc.perform(post("/api/student-classes").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value("STUDENT_ALREADY_ASSIGNED"));
+        mockMvc.perform(put("/api/student-classes").contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value(oldStudent.getId()))
+                .andExpect(jsonPath("$.classRoomId").value(otherRoom.getId()));
+        expectSize("/api/attendances/students/" + studentId, "$.length()", 1);
+    }
+
+    @Test
+    @DisplayName("학생 등록일은 생략하면 오늘, 수정에서 생략하면 기존 값을 유지한다")
+    void registeredAtOnSaveAndUpdate() throws Exception {
+        String base = "{\"name\":\"학생\",\"birth\":\"2012-01-02\"";
+        String created = mockMvc.perform(post("/api/students").contentType(MediaType.APPLICATION_JSON).content(base + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.registeredAt").value(LocalDate.now().toString()))
+                .andReturn().getResponse().getContentAsString();
+        String url = "/api/students/" + objectMapper.readTree(created).get("id").asLong();
+        mockMvc.perform(put(url).contentType(MediaType.APPLICATION_JSON)
+                        .content(base + ",\"registeredAt\":\"2026-03-01\"}"))
+                .andExpect(jsonPath("$.registeredAt").value("2026-03-01"));
+        mockMvc.perform(put(url).contentType(MediaType.APPLICATION_JSON).content(base + "}"))
+                .andExpect(jsonPath("$.registeredAt").value("2026-03-01"));
+    }
+
+    private void expectSize(String url, String path, int size) throws Exception {
+        mockMvc.perform(get(url)).andExpect(status().isOk()).andExpect(jsonPath(path).value(size));
+    }
+
+    private org.springframework.test.web.servlet.ResultActions mark(String url, String value) throws Exception {
+        return mockMvc.perform(put(url).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"status\":\"" + value + "\"}"));
+    }
+
+    private ClassRoom classRoom(int number) {
+        ClassRoom classRoom = new ClassRoom();
+        ReflectionTestUtils.setField(classRoom, "schoolType", ClassRoom.SchoolType.MIDDLE);
+        ReflectionTestUtils.setField(classRoom, "grade", 1);
+        ReflectionTestUtils.setField(classRoom, "classNumber", number);
+        em.persist(classRoom);
+        return classRoom;
+    }
+
+    private StudentClass assign(String name, LocalDate registeredAt, ClassRoom classRoom) {
+        Student student = new Student();
+        student.setName(name);
+        student.setBirth(LocalDate.of(2012, 1, 2));
+        student.setRegisteredAt(registeredAt);
+        em.persist(student);
+        StudentClass studentClass = new StudentClass();
+        studentClass.setStudent(student);
+        studentClass.setClassRoom(classRoom);
+        studentClass.setSchoolYear(2026);
+        em.persist(studentClass);
+        return studentClass;
+    }
+
+    private Attendance attend(StudentClass studentClass, LocalDate date, AttendanceStatus value) {
+        Attendance attendance = new Attendance();
+        attendance.setStudentClass(em.getReference(StudentClass.class, studentClass.getId()));
+        attendance.setDate(date);
+        attendance.setStatus(value);
+        em.persist(attendance);
+        em.flush();
+        em.clear();
+        return attendance;
+    }
+}

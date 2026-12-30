@@ -8,6 +8,7 @@ import lombok.Getter;
 @AllArgsConstructor
 public class StudentAttendanceStatusDto {
     private Long studentClassId;
+    private Long studentId;
     private String studentName;
     private AttendanceStatus status;
 }

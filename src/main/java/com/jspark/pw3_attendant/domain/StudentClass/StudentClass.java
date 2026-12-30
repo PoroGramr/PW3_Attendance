@@ -1,5 +1,6 @@
 package com.jspark.pw3_attendant.domain.StudentClass;
 
+import com.jspark.pw3_attendant.domain.Attendance.Attendance;
 import com.jspark.pw3_attendant.domain.BaseEntity;
 import com.jspark.pw3_attendant.domain.ClassRoom.ClassRoom;
 import com.jspark.pw3_attendant.domain.Student.Student;
@@ -7,6 +8,7 @@ import jakarta.persistence.*;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
+import java.time.LocalDate;
 
 @Entity
 @Getter
@@ -28,6 +30,15 @@ public class StudentClass extends BaseEntity {
 
     @Column(nullable = false)
     private Integer schoolYear; // 학년도 (ex. 2025)
+
+    /**
+     * 해당 날짜의 명단에 포함되는지 여부.
+     * 등록 전이라도 그날 실제 출석 기록이 있으면 포함한다.
+     */
+    public boolean isOnRoster(LocalDate date, Attendance attendance) {
+        return student.isRegisteredOn(date)
+            || (attendance != null && attendance.getStatus() != Attendance.AttendanceStatus.UNCHECKED);
+    }
 
     public void setId(Long id) {
         this.id = id;

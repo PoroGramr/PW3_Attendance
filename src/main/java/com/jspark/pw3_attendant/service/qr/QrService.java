@@ -48,9 +48,8 @@ public class QrService {
         Student student = studentQr.getStudent();
         String qrPayload = generateQrPayload(student, studentQr);
 
-        // Determine current school year (assuming March is the start of a new school year)
         int currentYear = java.time.LocalDate.now().getYear();
-        int schoolYear = java.time.LocalDate.now().getMonthValue() >= 3 ? currentYear : currentYear - 1;
+        int schoolYear = currentYear; // 학년도는 1월에 시작한다
 
         // Find the student's current class
         QrResolveResponseDto.StudentCurrentClassInfo currentClassInfo = studentClassRepository

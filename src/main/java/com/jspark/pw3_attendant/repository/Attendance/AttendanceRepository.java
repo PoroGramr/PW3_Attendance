@@ -7,6 +7,7 @@ import com.jspark.pw3_attendant.domain.StudentClass.StudentClass;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -15,6 +16,10 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
 
         // 특정 학생-반 매핑(studentClassId)로 모든 출석 기록 조회
         List<Attendance> findAllByStudentClassId(Long studentClassId);
+
+        // 학생 기준 전체 출석 기록 (반/학년도가 바뀌어도 이어서 조회)
+        @EntityGraph(attributePaths = "studentClass")
+        List<Attendance> findAllByStudentClass_Student_IdOrderByDateAsc(Long studentId);
 
         // 특정 학생-반 매핑(studentClassId) + 특정 날짜(date) 출석 기록 조회
         List<Attendance> findAllByStudentClassIdAndDate(Long studentClassId, LocalDate date);

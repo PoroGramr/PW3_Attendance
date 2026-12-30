@@ -64,6 +64,26 @@ public class AttendanceController {
                 : ResponseEntity.ok().build(); // 출석 여부 수정
     }
 
+    @PutMapping("/students/{studentId}/{date}")
+    @Operation(summary = "학생 ID 기준 출석 데이터 생성, 수정")
+    public ResponseEntity<Void> upsertAttendanceByStudent(
+            @PathVariable Long studentId,
+            @PathVariable @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate date,
+            @RequestParam Integer schoolYear,
+            @RequestBody UpsertAttendanceRequest request) {
+        boolean created = attendanceService.upsertAttendanceByStudent(studentId, schoolYear, date,
+                AttendanceStatus.valueOf(request.getStatus()));
+        return ResponseEntity.status(created ? HttpStatus.CREATED : HttpStatus.OK).build();
+    }
+
+    @GetMapping("/students/{studentId}")
+    @Operation(summary = "학생 ID 기준 전체 출석 데이터 조회")
+    public List<AttendanceResponse> getAttendancesByStudent(@PathVariable Long studentId) {
+        return attendanceService.findByStudent(studentId).stream()
+                .map(AttendanceResponse::from)
+                .collect(Collectors.toList());
+    }
+
     @GetMapping("/{studentClassId}")
     @Operation(summary = "특정 학생의 출석 데이터 조회")
     public List<AttendanceResponse> getAttendancesByStudentClass(@PathVariable Long studentClassId) {

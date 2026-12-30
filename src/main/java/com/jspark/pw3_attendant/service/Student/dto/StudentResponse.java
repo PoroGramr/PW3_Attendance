@@ -33,6 +33,10 @@ public class StudentResponse {
     private String memo;
     private boolean hasFaceImage;
     private LocalDateTime deletedAt;
+    @JsonSerialize(using = LocalDateSerializer.class)
+    @JsonDeserialize(using = LocalDateDeserializer.class)
+    @JsonFormat(pattern = "yyyy-MM-dd")
+    private LocalDate registeredAt;
     private Map<Integer, List<ClassRoomResponse>> classesByYear;
 
     public static StudentResponse from(Student student, Map<Integer, List<ClassRoomResponse>> classesByYear) {
@@ -47,6 +51,7 @@ public class StudentResponse {
             student.getMemo(),
             student.getFaceImageKey() != null && !student.getFaceImageKey().isBlank(),
             student.getDeletedAt(),
+            student.getEffectiveRegisteredAt(),
             classesByYear
         );
     }
