@@ -436,6 +436,61 @@ class AttendanceRosterIntegrationTest {
                         + ",\"reason\":\"" + reason + "\"}"));
     }
 
+    @Test
+    @DisplayName("일별 리포트의 반 이름 옆에 그 날짜의 담당 교사 이름을 붙인다")
+    void reportShowsClassTeachers() throws Exception {
+        LocalDate registered = BEFORE.minusYears(1);
+        assignTeacher(teacher("나교사", registered, null), 2026);
+        assignTeacher(teacher("가퇴임", registered, AFTER.atStartOfDay()), 2026); // 이후 삭제된 교사는 당시 담당으로 나온다
+        assignTeacher(teacher("다나중등록", AFTER, null), 2026);
+        assignTeacher(teacher("라작년담당", registered, null), 2025);
+        attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
+        attend(oldStudent, AFTER, AttendanceStatus.ATTEND);
+        em.flush();
+        em.clear();
+        String student = oldStudent.getStudent().getName();
+        expectReport(BEFORE, "중 1-" + room.getClassNumber() + " (가퇴임, 나교사): " + student);
+        expectReport(AFTER, "중 1-" + room.getClassNumber() + " (나교사, 다나중등록): " + student);
+    }
+
+    @Test
+    @DisplayName("담당 교사가 없는 반은 리포트에 괄호를 붙이지 않는다")
+    void reportWithoutTeacher() throws Exception {
+        attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
+        em.flush();
+        em.clear();
+        expectReport(BEFORE, "중 1-" + room.getClassNumber() + ": " + oldStudent.getStudent().getName());
+    }
+
+    @Test
+    @DisplayName("이후 삭제된 학생이 출석했던 날짜의 리포트에도 그 학생 이름이 나온다")
+    void reportIncludesLaterDeletedStudent() throws Exception {
+        StudentClass deleted = assign("가삭제", BEFORE.minusYears(1), room);
+        attend(oldStudent, BEFORE, AttendanceStatus.ATTEND);
+        attend(deleted, BEFORE, AttendanceStatus.LATE);
+        ReflectionTestUtils.setField(deleted.getStudent(), "deletedAt", LocalDateTime.now());
+        em.flush();
+        em.clear();
+        expectReport(BEFORE, "학생: 2명");
+        expectReport(BEFORE, "중 1-" + room.getClassNumber() + ": "
+                + java.util.stream.Stream.of("가삭제", oldStudent.getStudent().getName()).sorted()
+                        .collect(java.util.stream.Collectors.joining(", ")));
+    }
+
+    private void expectReport(LocalDate date, String line) throws Exception {
+        String report = mockMvc.perform(get("/api/attendances/report-by-date?date=" + date)).andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(report.lines()).contains(line);
+    }
+
+    private void assignTeacher(Teacher teacher, int schoolYear) {
+        var teacherClass = new com.jspark.pw3_attendant.domain.TeacherClass.TeacherClass();
+        teacherClass.setTeacher(teacher);
+        teacherClass.setClassRoom(room);
+        teacherClass.setSchoolYear(schoolYear);
+        em.persist(teacherClass);
+    }
+
     private void expectTeachers(LocalDate date, Teacher... teachers) throws Exception {
         Integer[] ids = java.util.Arrays.stream(teachers).map(t -> t.getId().intValue()).toArray(Integer[]::new);
         for (String[] api : new String[][] {

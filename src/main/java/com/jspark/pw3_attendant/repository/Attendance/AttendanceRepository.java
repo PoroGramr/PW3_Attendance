@@ -43,7 +43,21 @@ public interface AttendanceRepository extends JpaRepository<Attendance, Long> {
 
         long countByDateAndStatusIn(LocalDate date, List<AttendanceStatus> statuses);
 
-        List<Attendance> findByDateAndStatusIn(LocalDate date, List<AttendanceStatus> statuses);
+        // 이후 삭제된 학생의 이름도 필요해서 @Where가 적용되지 않는 네이티브 쿼리를 쓴다
+        @Query(nativeQuery = true, value = """
+                        SELECT sc.class_room_id AS classRoomId, s.name AS studentName
+                        FROM attendance a
+                        JOIN student_class sc ON sc.id = a.student_class_id
+                        JOIN student s ON s.id = sc.student_id
+                        WHERE a.date = :date AND a.status IN ('ATTEND', 'LATE')
+                        """)
+        List<AttendedStudentName> findAttendedStudentNames(@Param("date") LocalDate date);
+
+        interface AttendedStudentName {
+                Long getClassRoomId();
+
+                String getStudentName();
+        }
 
         @Query("SELECT COUNT(a) FROM Attendance a " +
                         "JOIN a.studentClass sc " +

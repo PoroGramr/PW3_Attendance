@@ -57,29 +57,48 @@ public class AttendanceService {
                                                 AttendanceTeacher.AttendanceStatus.LATE);
                 long totalAttendedTeachers = attendanceTeacherRepository.countByDateAndStatusIn(date, teacherStatuses);
 
-                // 3. 출석한 학생 목록을 반별로 그룹화
-                List<Attendance> attendedList = attendanceRepository.findByDateAndStatusIn(date, studentStatuses);
-                Map<ClassRoom, List<Student>> studentsByClass = attendedList.stream()
+                // 3. 출석한 학생 이름을 반별로 그룹화 (이후 삭제된 학생 포함)
+                Map<Long, List<String>> studentNamesByClassRoomId = attendanceRepository.findAttendedStudentNames(date)
+                                .stream()
                                 .collect(Collectors.groupingBy(
-                                                att -> att.getStudentClass().getClassRoom(),
-                                                TreeMap::new, // 반 이름으로 정렬하기 위해 TreeMap 사용
-                                                Collectors.mapping(att -> att.getStudentClass().getStudent(),
+                                                AttendanceRepository.AttendedStudentName::getClassRoomId,
+                                                Collectors.mapping(
+                                                                AttendanceRepository.AttendedStudentName::getStudentName,
                                                                 Collectors.toList())));
+                List<ClassRoom> classRooms = classRoomRepository.findAllById(studentNamesByClassRoomId.keySet()).stream()
+                                .sorted()
+                                .toList();
 
-                // 4. 최종 리포트 문자열 생성
+                // 4. 반별 담당 교사 이름 (그 날짜의 교사 명단 기준, 이름순)
+                Map<Long, Set<Long>> teacherIdsByClassRoomId = teacherClassRepository.findAllTeacherClassRooms().stream()
+                                .filter(tc -> tc.getSchoolYear() == date.getYear())
+                                .collect(Collectors.groupingBy(tc -> tc.getClassRoom().getId(),
+                                                Collectors.mapping(tc -> tc.getTeacherId(), Collectors.toSet())));
+                List<Teacher> teacherRoster = teacherRepository.findRosterOn(date);
+
+                // 5. 최종 리포트 문자열 생성
                 StringBuilder report = new StringBuilder();
                 report.append(date.toString().replace("-", ".")).append("\n");
                 report.append("학생: ").append(totalAttendedStudents).append("명\n");
                 report.append("선생님 (헬퍼포함): ").append(totalAttendedTeachers).append("명\n");
 
-                studentsByClass.forEach((classRoom, students) -> {
+                classRooms.forEach(classRoom -> {
                         // 학생 이름을 가나다순으로 정렬
-                        String studentNames = students.stream()
-                                        .map(Student::getName)
+                        String studentNames = studentNamesByClassRoomId.get(classRoom.getId()).stream()
                                         .sorted()
                                         .collect(Collectors.joining(", "));
 
-                        report.append("\n").append(classRoom.getName()).append(": ").append(studentNames);
+                        Set<Long> teacherIds = teacherIdsByClassRoomId.getOrDefault(classRoom.getId(), Set.of());
+                        String teacherNames = teacherRoster.stream()
+                                        .filter(teacher -> teacherIds.contains(teacher.getId()))
+                                        .map(Teacher::getName)
+                                        .collect(Collectors.joining(", "));
+
+                        report.append("\n").append(classRoom.getName());
+                        if (!teacherNames.isEmpty()) {
+                                report.append(" (").append(teacherNames).append(")");
+                        }
+                        report.append(": ").append(studentNames);
                 });
 
                 return report.toString();
