@@ -565,6 +565,8 @@ SIGNUP_NOTIFICATION_EMAIL=pjs9177@naver.com
 | GET | `/api/super-admin/admins?status=PENDING` | 슈퍼어드민 |
 | PATCH | `/api/super-admin/admins/{id}/approve` | 슈퍼어드민 |
 | PATCH | `/api/super-admin/admins/{id}/reject` | 슈퍼어드민 |
+| PATCH | `/api/super-admin/admins/{id}` | 승인된 슈퍼어드민, 일반 관리자 이름·이메일·연락처 수정 |
+| DELETE | `/api/super-admin/admins/{id}` | 승인된 슈퍼어드민, 일반 관리자 계정 영구 삭제 |
 | POST | `/api/super-admin/admins/{id}/password-reset` | 승인된 슈퍼어드민, 일반 관리자 비밀번호 초기화 |
 
 #### 슈퍼어드민의 관리자 비밀번호 초기화

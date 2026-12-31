@@ -5,6 +5,7 @@ import com.jspark.pw3_attendant.service.auth.AdminManagementService;
 import com.jspark.pw3_attendant.service.auth.dto.AdminAccountResponse;
 import com.jspark.pw3_attendant.service.auth.dto.AdminPasswordResetRequest;
 import com.jspark.pw3_attendant.service.auth.dto.RejectAdminRequest;
+import com.jspark.pw3_attendant.service.auth.dto.UpdateAdminRequest;
 import jakarta.validation.Valid;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -16,6 +17,7 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -28,7 +30,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 @RequiredArgsConstructor
 @RequestMapping("/api/super-admin/admins")
-@Tag(name = "슈퍼어드민 계정 관리", description = "관리자 가입 신청 조회, 승인 및 거절 API")
+@Tag(name = "슈퍼어드민 계정 관리", description = "관리자 가입 신청 조회, 승인, 거절 및 계정 수정, 삭제 API")
 public class SuperAdminController {
 
     private final AdminManagementService adminManagementService;
@@ -61,6 +63,35 @@ public class SuperAdminController {
             @Parameter(description = "조회할 승인 상태", example = "PENDING")
             @RequestParam(defaultValue = "PENDING") ApprovalStatus status) {
         return adminManagementService.findByStatus(status);
+    }
+
+    @PatchMapping("/{id}")
+    @Operation(summary = "일반 관리자 정보 수정", description = "승인된 슈퍼어드민이 일반 관리자의 이름, 이메일, 연락처를 수정합니다. 아이디와 승인 상태, 로그인은 유지됩니다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "수정 완료"),
+            @ApiResponse(responseCode = "400", description = "입력값 형식 오류 또는 슈퍼어드민 대상"),
+            @ApiResponse(responseCode = "403", description = "승인된 슈퍼어드민이 아님"),
+            @ApiResponse(responseCode = "404", description = "대상 계정 없음"),
+            @ApiResponse(responseCode = "409", description = "이미 사용 중인 이메일")
+    })
+    public AdminAccountResponse update(
+            @PathVariable Long id,
+            @AuthenticationPrincipal Jwt jwt,
+            @Valid @RequestBody UpdateAdminRequest request) {
+        return adminManagementService.update(id, Long.valueOf(jwt.getSubject()), request);
+    }
+
+    @DeleteMapping("/{id}")
+    @Operation(summary = "일반 관리자 계정 삭제", description = "승인된 슈퍼어드민이 일반 관리자 계정을 영구 삭제합니다. 다시 로그인하거나 토큰을 재발급받을 수 없으며, 이미 발급된 Access Token은 만료까지 유효합니다.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "삭제 완료"),
+            @ApiResponse(responseCode = "400", description = "슈퍼어드민 대상"),
+            @ApiResponse(responseCode = "403", description = "승인된 슈퍼어드민이 아님"),
+            @ApiResponse(responseCode = "404", description = "대상 계정 없음")
+    })
+    public ResponseEntity<Void> delete(@PathVariable Long id, @AuthenticationPrincipal Jwt jwt) {
+        adminManagementService.delete(id, Long.valueOf(jwt.getSubject()));
+        return ResponseEntity.noContent().build();
     }
 
     @PatchMapping("/{id}/approve")

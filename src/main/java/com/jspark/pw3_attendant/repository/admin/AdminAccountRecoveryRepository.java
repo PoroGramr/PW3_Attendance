@@ -26,6 +26,8 @@ public interface AdminAccountRecoveryRepository extends JpaRepository<AdminAccou
             Long adminId,
             RecoveryPurpose purpose);
 
+    void deleteAllByAdminId(Long adminId);
+
     void deleteAllByExpiresAtBefore(LocalDateTime threshold);
 
     @Modifying

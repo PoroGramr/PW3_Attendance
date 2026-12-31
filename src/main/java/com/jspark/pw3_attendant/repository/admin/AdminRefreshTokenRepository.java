@@ -20,5 +20,7 @@ public interface AdminRefreshTokenRepository extends JpaRepository<AdminRefreshT
             + "where t.admin.id = :adminId and t.revokedAt is null")
     int revokeAllByAdminId(@Param("adminId") Long adminId, @Param("now") LocalDateTime now);
 
+    void deleteAllByAdminId(Long adminId);
+
     void deleteAllByExpiresAtBefore(LocalDateTime threshold);
 }

@@ -208,11 +208,11 @@ public class AuthService {
         return username.trim().toLowerCase(Locale.ROOT);
     }
 
-    private String normalizeEmail(String email) {
+    static String normalizeEmail(String email) {
         return email.trim().toLowerCase(Locale.ROOT);
     }
 
-    private String normalizePhone(String phone) {
+    static String normalizePhone(String phone) {
         String normalized = phone.replaceAll("[^0-9]", "");
         if (normalized.length() < 9 || normalized.length() > 15) {
             throw new ApiException(HttpStatus.BAD_REQUEST, "INVALID_PHONE", "연락처는 숫자 9~15자리여야 합니다.");
